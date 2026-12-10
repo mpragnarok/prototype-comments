@@ -545,6 +545,41 @@ const listInfo = page => page.evaluate(() => ({
     await page.close();
   });
 
+  await test('編輯舊註記時再加一個附件、上傳中點外面：卡不關、原本的附件與別則註記都不變；傳完再點外面，重讀 doc 是 3 個且前 2 個原封不動', async () => {
+    const page = await boot(true);
+    const oldBefore = await page.evaluate(() => JSON.stringify(window.__h.docs().find(d => d.id === 'old-1')));
+    await openCard(page);
+    await page.fill('.pc-note-card textarea', '先存兩個附件');
+    await page.setInputFiles('.pc-note-card .pc-attach-input', [pngFile('截圖.png'), pdfFile('規格表.pdf')]);
+    await page.waitForTimeout(80);
+    await page.click('.pc-note-card .pc-note-row button:has-text("存紀錄")');
+    await page.waitForTimeout(80);
+    const note = await page.evaluate(() => window.__api.getNotes().find(x => x.id !== 'old-1'));
+    const docBefore = await page.evaluate(id => JSON.stringify(window.__h.docs().find(d => d.id === id)), note.id);
+    await page.click(`.pc-note-mark[data-note-id="${note.id}"] .pc-note-tab`);
+    await page.click('.pc-note-card .pc-note-row button:has-text("編輯")');
+    await page.evaluate(() => { window.__uploadMode = 'hold'; });
+    await page.setInputFiles('.pc-note-card .pc-attach-input', [pdfFile('第三個.pdf')]);
+    await page.waitForTimeout(40);
+    await page.mouse.click(860, 660);
+    await page.waitForTimeout(80);
+    assert(await page.$('.pc-note-card'), '編輯中、上傳中點外面，卡片不該被關掉');
+    const midDoc = await page.evaluate(id => JSON.stringify(window.__h.docs().find(d => d.id === id)), note.id);
+    assert(midDoc === docBefore, `上傳中點外面不該改動已存的 doc：\n before=${docBefore}\n after=${midDoc}`);
+    await page.evaluate(() => window.__release());
+    await page.waitForTimeout(80);
+    await page.mouse.click(860, 660);
+    await page.waitForTimeout(80);
+    const after = await page.evaluate(id => window.__h.docs().find(d => d.id === id), note.id);
+    const prev = JSON.parse(docBefore).attachments;
+    assert(after.attachments.length === 3 && after.attachments[2].name === '第三個.pdf', `重讀應有 3 個附件，實際 ${JSON.stringify(after.attachments)}`);
+    assert(JSON.stringify(after.attachments.slice(0, 2)) === JSON.stringify(prev), `原本 2 個附件不該變：\n before=${JSON.stringify(prev)}\n after=${JSON.stringify(after.attachments.slice(0, 2))}`);
+    const oldAfter = await page.evaluate(() => JSON.stringify(window.__h.docs().find(d => d.id === 'old-1')));
+    assert(oldAfter === oldBefore, '別則舊註記 doc 不該變動');
+    assert(!page.__errors.length, 'page errors: ' + page.__errors.join('; '));
+    await page.close();
+  });
+
   await browser.close();
   server.close();
   console.log(`\n${pass} passed, ${fail} failed`);
