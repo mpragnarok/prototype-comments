@@ -470,7 +470,7 @@ export async function initUserFeedback(opts = {}) {
     const note = ui.note.value.trim();
     if (!note) return fail('請寫一下這裡怎麼了。');
     ui.send.disabled = true;
-    state.reporter = clip(ui.name.value.trim(), REPORTER_MAX);
+    state.reporter = ui.name.value.trim();
     writeReporter(state.reporter);
     try {
       await transport.send({
@@ -479,7 +479,7 @@ export async function initUserFeedback(opts = {}) {
         elementText: target.elementText,
         note: note.slice(0, 2000),
         image: image(),
-        reporter: state.reporter || '未署名',
+        reporter: clip(state.reporter, REPORTER_MAX) || '未署名',
         createdAt: new Date().toISOString(),
         status: 'new',
       });
