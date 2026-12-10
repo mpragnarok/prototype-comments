@@ -1,4 +1,4 @@
-/* pc.js 069639a 2026-11-25T10:36:51Z */
+/* pc.js 24b60e8 2026-12-10T02:28:24Z */
 const STYLES = `
 /* ── prototype-comments ──────────────────────────── */
 
@@ -3448,7 +3448,10 @@ async function trayUpload(t, item) {
   try {
     const r = await t.upload(item.file);
     if (!t.items.includes(item)) return;
-    item.att = cleanAttachment(Object.assign({ name: item.file.name, type: item.file.type, size: item.file.size }, r));
+    const att = cleanAttachment(Object.assign({ name: item.file.name, type: item.file.type, size: item.file.size }, r));
+    // consumer 沒回 url 也沒回 path → 存進 doc 會被 attachmentsForDoc 濾掉，畫面卻顯示成功；改標失敗讓使用者看得到、可重試。
+    if (!att.url && !att.path) { item.status = 'failed'; trayRender(t); return; }
+    item.att = att;
     item.status = 'done';
   } catch (e) {
     if (!t.items.includes(item)) return;
@@ -3927,9 +3930,15 @@ function initDrawLayer(target, opts = {}) {
     if (e.target.closest && e.target.closest('.pc-att-lightbox')) return; // 縮圖大圖浮層（掛在 body）不算點外面，不然看圖會把卡存掉關掉
     if (activeNoteEditor) {
       const { ta, c, isEdit, tray } = activeNoteEditor;
+      if (tray && tray.isUploading()) return; // 附件還在上傳：卡留著，關掉會把它丟掉（比照「存紀錄」鈕上傳中不能存）
       const text = ta.value.trim();
-      if (text) saveNote(ta.value, isEdit ? null : pendingAnchor, c.id || null, tray ? tray.attachments() : undefined); // 有內容 → 自動存檔（已傳好的附件一起存）
+      const failed = tray ? tray.failedCount() : 0; // 拆卡前先數（拆卡會收掉附件列）
+      const saved = text ? saveNote(ta.value, isEdit ? null : pendingAnchor, c.id || null, tray ? tray.attachments() : undefined) : null; // 有內容 → 自動存檔（已傳好的附件一起存）
       // 空白 → 不存（不留空紀錄）；不論是否存檔，點外面一律直接關閉（不像 Cancel 鈕會重開 view 卡）。
+      closeAllNoteCards();
+      // 有附件沒傳上去 → 比照「存紀錄」鈕，重開 VIEW 卡說一聲「n 個附件沒存到」（留言本身照存）。
+      if (saved && failed) { openNoteCard(saved); showNoteCardNotice(saved.id, `${failed} 個附件沒存到`); }
+      return;
     }
     closeAllNoteCards();
   }
@@ -6082,7 +6091,7 @@ function resolveDrawStore(persist) {
 
 // Build stamp: build.py rewrites this to the git short SHA when it bundles
 // dist/pc.js. Stays 'dev' when index.js is imported directly from source.
-export const PC_VERSION = '069639a';
+export const PC_VERSION = '24b60e8';
 
 // ─── Firebase SDK (ESM, gstatic CDN) ────────────────────────────────────────
 const FB_VER = '12.13.0';

@@ -153,6 +153,28 @@ initPrototypeComments(opts: {
 
 ---
 
+## 註記卡附件（選用）
+
+直接使用 `initDrawLayer` 的頁面，可以在 `opts` 傳入 `uploadAttachment`，註記卡就會出現迴紋針，並支援貼圖與拖檔。沒傳就沒有附件功能，行為和以前一樣（`initPrototypeComments` 不會傳，CDN 的 `pc.js` 預設沒有附件）。
+
+```js
+initDrawLayer('#canvas', {
+  projectId,
+  // 收到 File，上傳後回傳 { url, path }（至少要有其中一個，兩個都沒有會標成失敗）。
+  // 單檔超過上限時可丟出 status 413 的錯誤（或 { error: 'too_large' }），卡上會顯示「太大」提示。
+  uploadAttachment: async (file) => {
+    const { url, path } = await myUpload(file);
+    return { url, path };
+  },
+});
+```
+
+- 一則留言最多 3 個附件，單檔上限 10MB（常數 `NOTE_ATTACH_MAX`、`NOTE_ATTACH_MAX_BYTES`，定義在 `src/draw/attachments.js`）。
+- 上傳中不能存紀錄，點卡片外面也不會關卡；傳失敗的附件不會存進留言，卡上會說「n 個附件沒存到」，可按「重試」。
+- 註記 doc 只記 `{ name, type, size, url, path }`，檔案本身由 consumer 存放。
+
+---
+
 ## Firestore 資料模型
 
 Collection path: `prototype-comments/{projectId}/comments/{commentId}`

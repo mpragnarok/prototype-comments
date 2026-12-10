@@ -492,6 +492,94 @@ const listInfo = page => page.evaluate(() => ({
     await page.close();
   });
 
+  await test('點卡片外：上傳中不關卡也不存（附件不會被丟掉），傳完再點外面才存、附件跟著存', async () => {
+    const page = await boot(true);
+    await page.evaluate(() => { window.__uploadMode = 'hold'; });
+    await openCard(page);
+    await page.fill('.pc-note-card textarea', '點外面時還在傳');
+    await page.setInputFiles('.pc-note-card .pc-attach-input', [pdfFile('傳很久.pdf')]);
+    await page.waitForTimeout(40);
+    await page.mouse.click(860, 660);
+    await page.waitForTimeout(80);
+    assert(await page.$('.pc-note-card'), '上傳中點外面，卡片不該被關掉');
+    const mid = await page.evaluate(() => window.__api.getNotes().filter(x => x.id !== 'old-1').length);
+    assert(mid === 0, `上傳中不該先存出沒附件的留言，實際存了 ${mid} 則`);
+    await page.evaluate(() => window.__release());
+    await page.waitForTimeout(80);
+    await page.mouse.click(860, 660);
+    await page.waitForTimeout(80);
+    const saved = await page.evaluate(() => window.__api.getNotes().find(x => x.id !== 'old-1'));
+    assert(saved && saved.attachments && saved.attachments.length === 1 && saved.attachments[0].name === '傳很久.pdf', `傳完後點外面應連附件一起存，實際 ${JSON.stringify(saved)}`);
+    assert(!page.__errors.length, 'page errors: ' + page.__errors.join('; '));
+    await page.close();
+  });
+
+  await test('點卡片外：有附件傳失敗 → 留言照存、成功的附件在，卡上說「1 個附件沒存到」', async () => {
+    const page = await boot(true);
+    await openCard(page);
+    await page.fill('.pc-note-card textarea', '點外面時有一個壞的');
+    await page.setInputFiles('.pc-note-card .pc-attach-input', [pdfFile('好的.pdf')]);
+    await page.waitForTimeout(60);
+    await page.evaluate(() => { window.__uploadMode = 'fail'; });
+    await page.setInputFiles('.pc-note-card .pc-attach-input', [pdfFile('壞的.pdf')]);
+    await page.waitForTimeout(60);
+    await page.mouse.click(860, 660);
+    await page.waitForTimeout(100);
+    const saved = await page.evaluate(() => window.__api.getNotes().find(x => x.id !== 'old-1'));
+    assert(saved && saved.attachments.length === 1 && saved.attachments[0].name === '好的.pdf', `應只存成功的那個，實際 ${JSON.stringify(saved && saved.attachments)}`);
+    const notice = await page.evaluate(() => (document.querySelector('.pc-note-card .pc-att-err') || {}).textContent || '');
+    assert(notice.includes('1 個附件沒存到'), `點外面存檔也要說「1 個附件沒存到」，實際「${notice}」`);
+    assert(!page.__errors.length, 'page errors: ' + page.__errors.join('; '));
+    await page.close();
+  });
+
+  await test('uploadAttachment 回傳沒有 url 也沒有 path：標成失敗（可重試），不顯示成功', async () => {
+    const page = await boot(true);
+    await page.evaluate(() => { window.__uploadMode = 'nopath'; });
+    await openCard(page);
+    await page.setInputFiles('.pc-note-card .pc-attach-input', [pdfFile('空回傳.pdf')]);
+    await page.waitForTimeout(80);
+    const failedTxt = await page.evaluate(() => (document.querySelector('.pc-note-card .pc-att-file.is-failed') || {}).textContent || '');
+    assert(failedTxt.includes('沒傳上去'), `沒 url／path 應標失敗，實際「${failedTxt}」`);
+    assert(!(await page.$('.pc-note-card .pc-attach-list .pc-att-file:not(.is-failed)')), '不該有顯示成功的附件');
+    await page.close();
+  });
+
+  await test('編輯舊註記時再加一個附件、上傳中點外面：卡不關、原本的附件與別則註記都不變；傳完再點外面，重讀 doc 是 3 個且前 2 個原封不動', async () => {
+    const page = await boot(true);
+    const oldBefore = await page.evaluate(() => JSON.stringify(window.__h.docs().find(d => d.id === 'old-1')));
+    await openCard(page);
+    await page.fill('.pc-note-card textarea', '先存兩個附件');
+    await page.setInputFiles('.pc-note-card .pc-attach-input', [pngFile('截圖.png'), pdfFile('規格表.pdf')]);
+    await page.waitForTimeout(80);
+    await page.click('.pc-note-card .pc-note-row button:has-text("存紀錄")');
+    await page.waitForTimeout(80);
+    const note = await page.evaluate(() => window.__api.getNotes().find(x => x.id !== 'old-1'));
+    const docBefore = await page.evaluate(id => JSON.stringify(window.__h.docs().find(d => d.id === id)), note.id);
+    await page.click(`.pc-note-mark[data-note-id="${note.id}"] .pc-note-tab`);
+    await page.click('.pc-note-card .pc-note-row button:has-text("編輯")');
+    await page.evaluate(() => { window.__uploadMode = 'hold'; });
+    await page.setInputFiles('.pc-note-card .pc-attach-input', [pdfFile('第三個.pdf')]);
+    await page.waitForTimeout(40);
+    await page.mouse.click(860, 660);
+    await page.waitForTimeout(80);
+    assert(await page.$('.pc-note-card'), '編輯中、上傳中點外面，卡片不該被關掉');
+    const midDoc = await page.evaluate(id => JSON.stringify(window.__h.docs().find(d => d.id === id)), note.id);
+    assert(midDoc === docBefore, `上傳中點外面不該改動已存的 doc：\n before=${docBefore}\n after=${midDoc}`);
+    await page.evaluate(() => window.__release());
+    await page.waitForTimeout(80);
+    await page.mouse.click(860, 660);
+    await page.waitForTimeout(80);
+    const after = await page.evaluate(id => window.__h.docs().find(d => d.id === id), note.id);
+    const prev = JSON.parse(docBefore).attachments;
+    assert(after.attachments.length === 3 && after.attachments[2].name === '第三個.pdf', `重讀應有 3 個附件，實際 ${JSON.stringify(after.attachments)}`);
+    assert(JSON.stringify(after.attachments.slice(0, 2)) === JSON.stringify(prev), `原本 2 個附件不該變：\n before=${JSON.stringify(prev)}\n after=${JSON.stringify(after.attachments.slice(0, 2))}`);
+    const oldAfter = await page.evaluate(() => JSON.stringify(window.__h.docs().find(d => d.id === 'old-1')));
+    assert(oldAfter === oldBefore, '別則舊註記 doc 不該變動');
+    assert(!page.__errors.length, 'page errors: ' + page.__errors.join('; '));
+    await page.close();
+  });
+
   await browser.close();
   server.close();
   console.log(`\n${pass} passed, ${fail} failed`);
