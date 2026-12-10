@@ -21,6 +21,7 @@
   import { initUserFeedback } from '../../src/user-feedback.js';
 
   const mockFb = createMockFirebase({});
+  const params0 = new URLSearchParams(location.search);
   window.__mockFb = mockFb;
   window.__hostClicked = false;
 
@@ -54,6 +55,15 @@
     };
   }
 
+  // ?deny / ?offline 讓寫入失敗，驗證失敗訊息能分出「規則擋掉」與「網路問題」
+  if (params0.has('deny') || params0.has('offline')) {
+    mockFb.addDoc = async () => {
+      const e = new Error('x');
+      if (params0.has('deny')) e.code = 'permission-denied';
+      throw e;
+    };
+  }
+
   // ?seedapp 先建一個「頁面自己的」預設 Firebase app，模擬同頁已經掛了 pc.js 或自家 SDK；
   // ?fbconfig 則讓 initUserFeedback 傳入自己的專案設定。兩者組合用來驗證
   // 「傳了 config 不該被別人的預設 app 蓋掉」「沒傳 config 也不該寫進別人的專案」。
@@ -72,7 +82,7 @@
 
   window.__ready = initUserFeedback({
     projectId: 'harness',
-    page: usePageFn ? () => window.__currentPage : '/harness/',
+    page: usePageFn ? () => window.__currentPage : (params0.has('longpage') ? () => '/p'.repeat(150) : '/harness/'),
     transport: TRANSPORTS[mode],
     firebaseConfig: params.has('fbconfig') ? { projectId: 'my-own-project' } : undefined,
     _firebase: mockFb,
