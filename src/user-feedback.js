@@ -297,6 +297,26 @@ function resolvePage(opts) {
   return opts.page || location.pathname;
 }
 
+// 上限對齊 firestore.rules 的 hasValidFeedbackShape（reporter ≤ 50、page ≤ 200）。
+// 超過的話整筆被規則拒絕，使用者怎麼按都送不出去，所以送出前先截。
+const REPORTER_MAX = 50;
+const PAGE_MAX = 200;
+
+/** 依 UTF-16 長度截斷（不會比規則的計算方式長）；不拆開 surrogate pair。 */
+function clip(text, max) {
+  const cut = text.slice(0, max);
+  return /[\ud800-\udbff]$/.test(cut) && text.length > max ? cut.slice(0, -1) : cut;
+}
+
+/** Firestore 規則拒絕回 permission-denied；其餘（斷線、5xx）才是網路問題。 */
+function failMessage(error) {
+  const code = String(error?.code || '');
+  if (code.endsWith('permission-denied')) {
+    return '送出失敗：內容被規則擋下了（可能是欄位太長），不是網路問題，請改短一點再試。';
+  }
+  return '送出失敗，可能是網路不穩，再按一次試試。';
+}
+
 const REPORTER_KEY = 'uf-reporter';
 
 function readReporter() {
@@ -450,11 +470,11 @@ export async function initUserFeedback(opts = {}) {
     const note = ui.note.value.trim();
     if (!note) return fail('請寫一下這裡怎麼了。');
     ui.send.disabled = true;
-    state.reporter = ui.name.value.trim();
+    state.reporter = clip(ui.name.value.trim(), REPORTER_MAX);
     writeReporter(state.reporter);
     try {
       await transport.send({
-        page: resolvePage(opts),
+        page: clip(resolvePage(opts), PAGE_MAX),
         selector: target.selector,
         elementText: target.elementText,
         note: note.slice(0, 2000),
@@ -470,7 +490,7 @@ export async function initUserFeedback(opts = {}) {
       // 使用者只需要知道再按一次；掛的人需要知道是規則擋了還是端點 500，兩者都要給。
       console.error('[user-feedback] 送出失敗', error);
       ui.send.disabled = false;
-      fail('送出失敗，可能是網路不穩，再按一次試試。');
+      fail(failMessage(error));
     }
   }
 
