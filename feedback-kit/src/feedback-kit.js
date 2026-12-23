@@ -4,7 +4,7 @@
  *   import { initFeedbackKit } from '.../feedback-kit/src/feedback-kit.js';
  *   initFeedbackKit({
  *     projectId: 'jenny-ortho',
- *     store: { type: 'firestore', firebaseConfig: { ... } },
+ *     store: { type: 'firebase', config: { ... } },   // 或 supabase / http / 自己寫的接法
  *     mask: ['.patient-name'],          // 選填：除了輸入框和 [data-fb-mask] 之外再遮哪些
  *     appVersion: '2026.12.23',         // 選填：哪一版出的問題
  *   });
@@ -24,7 +24,7 @@ import { cssSelectorFor } from './selector.js';
 import { maskSelector, safeText, normalizePath, redactUrl, collectEnv,
   createTrail, createNetworkLog, createErrorLog, OWN_ATTR, DEFAULT_IGNORE_HOSTS } from './capture.js';
 import { captureViewport } from './screenshot.js';
-import { createStore } from './stores.js';
+import { createAdapter } from './adapters/index.js';
 import { mountUI } from './ui.js';
 
 export const VERSION = '0.1.0';
@@ -80,12 +80,12 @@ export function initFeedbackKit(opts = {}) {
   if (!opts.projectId) throw new Error('initFeedbackKit: projectId is required');
   const maskSel = maskSelector(opts.mask);
   const page = () => resolvePage(opts.page);
-  const store = createStore(opts.store, opts.projectId);
+  const store = createAdapter(opts.store, opts.projectId);
 
   // 記錄器一掛上就開始跑——回饋要的是「出事之前」那一段
   const trail = opts.trail === false ? null : createTrail({ maskSel, page });
   const network = opts.network === false ? null
-    : createNetworkLog({ ignoreHosts: [...DEFAULT_IGNORE_HOSTS, ...(opts.ignoreHosts || [])] });
+    : createNetworkLog({ ignoreHosts: [...DEFAULT_IGNORE_HOSTS, ...(store.hosts || []), ...(opts.ignoreHosts || [])] });
   const errors = opts.errors === false ? null : createErrorLog();
   patchHistory();
   trail?.start(); network?.start(); errors?.start();

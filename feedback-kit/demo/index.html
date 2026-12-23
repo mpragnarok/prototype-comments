@@ -81,7 +81,7 @@ body.inbox .fbk-fab{display:none}
 {
   const { initFeedbackKit } = await import('../src/feedback-kit.js');
   const { renderDashboard, STYLES } = await import('../dashboard/view.js');
-  const { localStore } = await import('../src/stores.js');
+  const { localAdapter } = await import('../src/adapters/local.js');
 
   // 假資料
   const patients = [
@@ -123,12 +123,7 @@ body.inbox .fbk-fab{display:none}
 
   // 回饋檢視頁（讀同一個瀏覽器裡的示範資料）
   document.head.append(Object.assign(document.createElement('style'), { textContent: STYLES }));
-  const store = localStore({ projectId: 'demo' });
-  const source = {
-    list: async () => store.list().map(({ shot, ...rest }) => rest),
-    shot: async (id) => { const r = store.list().find(x => x.id === id); return r && r.shot ? { img: r.shot.dataUrl, w: r.shot.w, h: r.shot.h } : null; },
-    update: async (id, patch) => store.update(id, patch),
-  };
+  const source = localAdapter({ projectId: 'demo' });
   let dash = null;
   function route() {
     const inbox = location.hash === '#inbox';

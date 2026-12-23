@@ -1,0 +1,93 @@
+    // ─── feedback-kit（回饋掛件）────────────────────────────────────────────────
+    // 放在 `match /databases/{database}/documents {` 裡面。完整範例見 firestore.rules。
+    //
+    // 資料：
+    //   feedback-meta/owner             這個 Firebase 專案的回饋擁有者（第一個在檢視頁建產品的人）
+    //   feedback/{projectId}            一個產品的設定：ownerUid、admins（email 清單）
+    //   feedback/{projectId}/items/{id} 一則回饋
+    //   feedback/{projectId}/shots/{id} 那則的截圖
+    //
+    // 誰能做什麼：
+    //   使用者（匿名登入）     只能新增形狀正確的回饋，產品要先存在；讀不回任何一則。
+    //   擁有者                 部署規則後第一個在檢視頁按「建立這個產品」的人，之後只有他能建新產品。
+    //   產品擁有者             改那個產品的管理員名單。
+    //   產品管理員（admins）   讀回饋、改處理狀態與備註。
+    //
+    // 為什麼要有 feedback-meta/owner：Firebase 的 apiKey 是公開的，沒有這一關的話，
+    // 任何人都能在你的專案裡建產品，把你的免費額度拿去存他的回饋。
+    // 部署完規則就去檢視頁建第一個產品，把擁有者位置佔下來。
+
+    function fbkSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function fbkEmail() {
+      return request.auth.token.email.lower();
+    }
+    function fbkIsAdmin(projectId) {
+      return fbkSignedIn()
+        && exists(/databases/$(database)/documents/feedback/$(projectId))
+        && fbkEmail() in get(/databases/$(database)/documents/feedback/$(projectId)).data.admins;
+    }
+
+    match /feedback-meta/owner {
+      allow read: if request.auth != null;
+      allow create: if fbkSignedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'email'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == fbkEmail();
+      allow update, delete: if false;
+    }
+
+    match /feedback/{projectId} {
+      allow read: if fbkIsAdmin(projectId);
+      allow create: if fbkSignedIn()
+        && get(/databases/$(database)/documents/feedback-meta/owner).data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['ownerUid', 'admins', 'createdAt'])
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.admins == [fbkEmail()]
+        && request.resource.data.createdAt == request.time;
+      allow update: if fbkSignedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['admins'])
+        && request.resource.data.admins is list
+        && request.resource.data.admins.size() >= 1 && request.resource.data.admins.size() <= 50;
+      allow delete: if false;
+    }
+
+    match /feedback/{projectId}/items/{itemId} {
+      allow read, delete: if fbkIsAdmin(projectId);
+      // 管理員只改處理狀態與備註，回饋內容本身改不動
+      allow update: if fbkIsAdmin(projectId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'note', 'updatedAt']);
+      allow create: if request.auth != null
+        && exists(/databases/$(database)/documents/feedback/$(projectId))
+        && request.resource.data.keys().hasOnly(['v', 'projectId', 'page', 'url', 'kind', 'body', 'reporter',
+             'target', 'env', 'trail', 'network', 'errors', 'app', 'status', 'sentAt', 'openedAt',
+             'hasShot', 'authorUid', 'createdAt'])
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.projectId == projectId
+        && request.resource.data.status == 'new'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.body is string
+        && request.resource.data.body.size() > 0 && request.resource.data.body.size() <= 4000
+        && request.resource.data.kind in ['bug', 'idea', 'other']
+        && request.resource.data.reporter is string && request.resource.data.reporter.size() <= 40
+        && request.resource.data.page is string && request.resource.data.page.size() <= 300
+        && request.resource.data.trail is list && request.resource.data.trail.size() <= 30
+        && request.resource.data.network is list && request.resource.data.network.size() <= 50
+        && request.resource.data.errors is list && request.resource.data.errors.size() <= 20
+        && request.resource.data.hasShot is bool;
+    }
+
+    // 截圖另存一份：列表一次讀幾百則時不必連圖一起下載。
+    // 只有剛剛自己建的那則回饋，才能補上它的截圖。
+    match /feedback/{projectId}/shots/{itemId} {
+      allow read, delete: if fbkIsAdmin(projectId);
+      allow update: if false;
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['img', 'w', 'h', 'authorUid'])
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.img is string
+        && request.resource.data.img.size() <= 1000000
+        && get(/databases/$(database)/documents/feedback/$(projectId)/items/$(itemId)).data.authorUid == request.auth.uid;
+    }
