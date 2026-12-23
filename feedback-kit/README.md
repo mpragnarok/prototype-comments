@@ -1,0 +1,150 @@
+# feedback-kit 回饋掛件
+
+掛在任何網頁上的回饋工具，資料存在**你自己選的資料庫**。
+使用者按「回饋」→ 點畫面上想說的地方 → 選類型、寫字 → 送出。每一則會帶著：
+
+| 帶什麼 | 細節 | 個資怎麼處理 |
+|---|---|---|
+| 點的位置 | 元素的 selector、`data-fb-id`、元素上的字、框的位置 | 遮蔽區裡的字換成「［已遮蔽］」 |
+| 截圖 | 送出當下看得到的那一塊畫面，長邊最多 1280px、700 KB 內 | 輸入框和 `[data-fb-mask]` 在截圖裡變成灰塊；只在複製的 DOM 上做，真的頁面不動 |
+| 裝置與瀏覽器 | 手機／平板／電腦、系統與版本、瀏覽器與版本、LINE/FB 內建瀏覽器、畫面大小、語言、時區 | — |
+| 操作步驟 | 最近 30 個點擊、輸入、換頁 | 輸入框只記「有輸入」，不記值 |
+| 連線紀錄 | 最近 50 次 fetch/XHR 的方法、網址、狀態碼、耗時 | **不讀請求和回應內容**；網址裡像 id 的段落換成 `:id`，query 只留鍵 |
+| 錯誤訊息 | 最近 20 個 JS 錯誤、未處理的 Promise、console.error | 只留前 300 字 |
+
+檢視頁（`dashboard/`）：第一次打開先選資料庫、貼上連線設定（記在瀏覽器裡），登入後看回饋。
+列表依狀態、頁面、裝置篩選；點進去看截圖（標出點的位置）、操作步驟、連線紀錄、裝置資訊，
+改狀態（新的／處理中／已完成／不處理）、寫處理備註。Firebase 與 Supabase 可以在頁面上建產品、加管理員。
+
+示範頁（假資料、回饋只存在瀏覽器裡）：`demo/`。
+
+## 選一種資料庫
+
+| | 掛件怎麼寫入 | 檢視頁怎麼登入 | 要準備什麼 |
+|---|---|---|---|
+| **Firebase** | 匿名登入後新增 | Google | 一個 Firebase 專案、部署 `backends/firestore.rules`、開 Anonymous 與 Google 登入 |
+| **Supabase** | anon key 打 REST | email 登入連結 | 一個 Supabase 專案、執行 `backends/supabase.sql` |
+| **自己的 API** | `POST {url}/items` | 貼後端發的 token | 照 `docs/api.md` 做四個網址，資料庫隨你；範例 `examples/http-server.mjs` |
+| 自己寫 | 傳一個有 `add()` 的物件 | — | 介面見 `src/adapters/index.js` |
+
+三種存的都是同一個資料格式，見 `docs/schema.md`。
+
+## 掛上去
+
+```html
+<script type="module">
+  import { initFeedbackKit } from 'https://prototype-comments.netlify.app/feedback-kit/src/feedback-kit.js';
+
+  initFeedbackKit({
+    projectId: 'my-app',
+    // 三選一
+    store: { type: 'firebase', config: { /* Firebase Console 的 firebaseConfig */ } },
+    // store: { type: 'supabase', url: 'https://xxxx.supabase.co', anonKey: '…' },
+    // store: { type: 'http', url: 'https://api.example.com/feedback' },
+    appVersion: '2026.12.24',
+  });
+</script>
+```
+
+**越早掛越好**：連線紀錄和錯誤是從掛上那一刻開始記的。放在 `<head>` 或 app 一啟動就呼叫。
+
+### 標出要遮的欄位
+
+輸入框、下拉選單、可編輯區塊會自動遮。其他顯示個資的地方加 `data-fb-mask`：
+
+```html
+<td data-fb-mask>{{ patient.name }}</td>
+<span data-fb-mask>{{ patient.recordNo }}</span>
+```
+
+也可以不改模板，直接給 selector：`initFeedbackKit({ ..., mask: ['.patient-name', '.record-no'] })`。
+加在容器上就整塊遮。**漏標的欄位會照原樣出現在截圖裡**，上線前自己送一則，確認截圖裡該灰的都灰了。
+
+錨點：重要的區塊加 `data-fb-id="語意名稱"`，改版之後回饋還對得回原位（跟 user-feedback-markup 同一套）。
+
+### 參數
+
+| 參數 | 說明 |
+|---|---|
+| `projectId` | 必填，一個產品一個，英數、`-`、`_` |
+| `store` | `{type:'firebase', config}`／`{type:'supabase', url, anonKey}`／`{type:'http', url, headers}`／`{type:'local'}`（只給示範）／自己的接法物件 |
+| `mask` | 額外要遮的 selector（只能加，拿不掉預設的） |
+| `page` | 歸屬頁面，字串或函式，預設 `location.pathname`（存之前一樣會把 id 換成 `:id`） |
+| `appVersion`、`meta` | 哪一版、其他短資訊（只收字串／數字／布林，最多 12 個） |
+| `label`、`accent` | 按鈕文字（預設「回饋」）、主色 |
+| `screenshot`、`trail`、`network`、`errors` | 傳 `false` 關掉那一項 |
+| `ignoreHosts` | 不記哪些主機的連線（資料庫自己的連線已自動排除） |
+| `onSent(item)` | 送出成功後呼叫 |
+
+回傳 `{ open(), openWithoutTarget(), destroy() }`。
+
+## 第一次設定（Firebase）
+
+1. 建一個 Firebase 專案（或用現有的），Authentication 開 **Anonymous** 和 **Google**，
+   Authorized domains 加上產品的網域與檢視頁的網域。
+2. 部署規則：只拿來收回饋的專案直接部署 `backends/firestore.rules`；已經有規則的，把
+   `backends/firestore.feedback.rules` 那一段貼進去再部署。
+3. 打開檢視頁，貼上 firebaseConfig、填產品代號，用 Google 登入，按「建立這個產品」。
+   **第一個建產品的人會成為這個 Firebase 的擁有者**，之後只有他能建新產品——所以部署完規則就去建，
+   免得別人拿你公開的 apiKey 在你的專案裡建產品。
+4. 要讓別人也看得到：檢視頁右上「管理員」加他的 Google email。
+5. 產品頁面掛上掛件。產品沒建立之前，掛件送出會被規則擋下來。
+
+Supabase 一樣：執行 `backends/supabase.sql`、在 Authentication → URL Configuration 把檢視頁網址加進
+Redirect URLs，然後到檢視頁建產品。
+
+## 權限（Firebase 與 Supabase 相同）
+
+| 誰 | 能做什麼 |
+|---|---|
+| 使用者（沒登入） | 只能新增形狀正確的回饋，產品要先存在；讀不回任何一則，連自己的都不行 |
+| 擁有者 | 第一個建產品的人；只有他能建新產品 |
+| 產品擁有者 | 改那個產品的管理員名單 |
+| 產品管理員 | 讀回饋、改處理狀態與備註；回饋內容改不動 |
+
+## 測試
+
+```bash
+npm run test:feedbackkit
+#  capture.spec.mjs     網址遮蔽、UA 解析
+#  adapters.spec.mjs    自己的 API（跑範例伺服器）、Supabase 請求格式、規則檔同步
+#  flow.jsdom.mjs       點選 → 送出整條流程，送出內容不得含病人資料
+#  dashboard.jsdom.mjs  列表、篩選、改狀態、回饋裡的 HTML 只當字
+#  app.jsdom.mjs        檢視頁：設定 → 登入 → 建產品 → 加管理員
+```
+
+截圖要在真的瀏覽器裡才拍得出來，jsdom 只測得到「拍不到時照常送出」與遮蔽邏輯。
+Firestore 規則與 Supabase SQL 沒有自動測試，部署後用匿名與非管理員帳號各試一次讀取，確認被擋。
+
+## 已知限制
+
+- 截圖：`position:fixed` 的頁首捲動後可能不在截圖裡；跨網域且沒開 CORS 的圖片會留白。
+- 連線紀錄只記掛上之後的；WebSocket 不記。
+- 匿名寫入擋不住有心人灌假回饋，靠欄位與長度限制減量；真的被灌再加 Firebase App Check 或 API 限速。
+- 檢視頁的連線設定存在瀏覽器（apiKey、anon key 本來就是公開的識別碼）；自己的 API 的 token 不存，關掉分頁要重填。
+
+## 第二階段
+
+- **畫面重播**：用 rrweb 在記憶體裡保留送出前 30–60 秒的操作畫面，跟截圖同一套遮蔽規則
+  （`maskTextSelector` 指向同一組 selector、`maskAllInputs: true`）。資料量大，要分段存。
+- **匯出到 Google Sheet**：一鍵把文字欄位（不含截圖）寫進試算表。
+- **獨立 repo、版本號發布**：例如 `feedback-kit@1.0.0`，別人掛固定版本，改版不影響他們。
+- **產品層的預設設定**：遮哪些欄位、允許哪些網域掛掛件，放在產品設定裡由掛件讀取。
+
+## Flutter 版規劃
+
+同一個資料格式、同一套接法（Firebase／Supabase／自己的 API），檢視頁不用改，一個檢視頁看網頁和 App 的回饋。
+
+| 網頁版 | Flutter 版做法 |
+|---|---|
+| 浮動按鈕 + 點選元素 | `Overlay` 上的按鈕；點選模式用全螢幕 `GestureDetector` 取點擊座標，`hitTest` 找到底下的 widget，往上找帶 `FeedbackAnchor(id: 'patient-list')` 的祖先當錨點 |
+| `data-fb-mask` | 包一層 `FeedbackMask(child: ...)`；截圖時用它的 `RenderBox` 位置在圖上蓋灰塊 |
+| 截圖 | 根節點包 `RepaintBoundary`，`toImage()` 後在 `Canvas` 上畫遮蔽塊，再壓 JPEG |
+| 裝置資訊 | `device_info_plus`、`package_info_plus`（App 版本） |
+| 操作步驟 | `NavigatorObserver` 記換頁；點擊從點選層的 `Listener` 記 |
+| 連線紀錄 | `http` 用自訂 `BaseClient` 包一層、`dio` 用 `Interceptor`；一樣只記方法、網址（遮 id）、狀態碼、耗時 |
+| 錯誤 | `FlutterError.onError`、`PlatformDispatcher.instance.onError` |
+| 儲存 | 跟網頁版同一個介面：`FeedbackStore` 抽象類別，內建 Firebase（`cloud_firestore`）、Supabase（`supabase_flutter`）、HTTP |
+
+先做截圖、裝置、換頁、錯誤這四樣就夠用；點選元素的錨點在 Flutter 裡要靠開發者自己包 `FeedbackAnchor`，
+沒包的話退回只記點擊座標。

@@ -38,6 +38,12 @@ jobs:
       # 沒有 build 步驟擋在前面——push main 就上線。它的行為只有這一支在守，
       # 卻一直不在 CI 的清單裡：測試檔存在、也會過，但 merge 前沒有人跑到。
       # 同樣用 in-memory mock、無網路，跨平台一致，可以當硬 gate。
+      # feedback-kit（回饋掛件）同樣是 CDN 直出、沒有 build 步驟。jsdom 跑，不需要瀏覽器；
+      # 其中一條斷言是「送出的內容裡不得出現病人資料」，這條紅了就不能 merge。
+      - name: feedback-kit (jsdom)
+        run: npm run test:feedbackkit
+        timeout-minutes: 3
+
       - name: e2e (element markup — CDN 直出檔案)
         run: npm run test:e2e:markup
         timeout-minutes: 5
