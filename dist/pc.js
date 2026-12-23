@@ -1,4 +1,4 @@
-/* pc.js 24b60e8 2026-12-23T06:14:31Z */
+/* pc.js faaf064 2026-12-23T06:49:07Z */
 const STYLES = `
 /* ── prototype-comments ──────────────────────────── */
 
@@ -923,6 +923,8 @@ function createNoteModule({
         const thread = row.nextElementSibling;
         if (thread?.classList.contains('open')) {
           renderNoteThread(thread, tag, text);
+        } else if (thread?.classList.contains('pc-note-thread')) {
+          thread.replaceChildren(); // 收合的不留舊內容，打開時會重畫
         }
       }
     });
@@ -6082,7 +6084,7 @@ function resolveDrawStore(persist) {
 
 // Build stamp: build.py rewrites this to the git short SHA when it bundles
 // dist/pc.js. Stays 'dev' when index.js is imported directly from source.
-export const PC_VERSION = '24b60e8';
+export const PC_VERSION = 'faaf064';
 
 // ─── Firebase SDK (ESM, gstatic CDN) ────────────────────────────────────────
 const FB_VER = '12.13.0';
@@ -7736,6 +7738,8 @@ export async function initPrototypeComments(opts = {}) {
       closePanel();
       // 已經畫出來的留言也要清掉：規則不准匿名讀時，不會有下一次 snapshot 來蓋掉它。
       closeAllPopovers();
+      document.querySelectorAll('.pc-reaction-users, .pc-mention-pop').forEach(e => { e.remove(); });
+      if (panel.el) panel.el.replaceChildren();
       noteModule.refresh({ updateThreads: true });
       renderAnnotations();
       // 有分享連結就能看：沒登入也要訂閱。規則不准匿名讀的專案會走 onError，畫面維持空白。

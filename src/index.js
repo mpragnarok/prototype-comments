@@ -1672,6 +1672,8 @@ export async function initPrototypeComments(opts = {}) {
       closePanel();
       // 已經畫出來的留言也要清掉：規則不准匿名讀時，不會有下一次 snapshot 來蓋掉它。
       closeAllPopovers();
+      document.querySelectorAll('.pc-reaction-users, .pc-mention-pop').forEach(e => { e.remove(); });
+      if (panel.el) panel.el.replaceChildren();
       noteModule.refresh({ updateThreads: true });
       renderAnnotations();
       // 有分享連結就能看：沒登入也要訂閱。規則不准匿名讀的專案會走 onError，畫面維持空白。

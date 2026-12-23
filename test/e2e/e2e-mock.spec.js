@@ -402,17 +402,25 @@ const seedComment = (over = {}) => ({ type: 'positional', screenId: 's1', x: 50,
       row.className = 'eng-note-row'; row.dataset.tag = 'UI'; row.dataset.text = '備註一';
       document.body.appendChild(row);
     });
-    const leaked = () => p.evaluate(() => document.body.innerText.includes('診所內部'));
+    const leaked = () => p.evaluate(() => document.body.textContent.includes('診所內部'));
     const count = () => p.locator('.pc-annotation').count();
     await setUser(p, null);
     assert(await count() === 0 && !await leaked(), '訪客不該看到任何內容');
     await setUser(p, USER);
     assert(await count() === 1, '登入後要看得到');
-    await p.click('.pc-note-comment-btn');
-    await p.click('.pc-annotation[data-comment-id="r1"]');
-    assert(await leaked(), '登入中應看得到內容');
+    // 每個會留下內容的地方都開過一次：備註串開了再收合、全部留言面板、留言框。
+    const click = sel => p.evaluate(q => document.querySelector(q).click(), sel);
+    const has = sel => p.evaluate(q => !!document.querySelector(q)?.textContent.includes('診所內部'), sel);
+    await click('.pc-note-comment-btn');
+    await click('.pc-note-comment-btn');
+    await click('#pc-panel-btn');
+    await click('.pc-annotation[data-comment-id="r1"]');
+    assert(await has('.pc-note-thread') && await has('#pc-panel'), '登入中，收合的備註串與面板都要有內容，這條才測得到東西');
     await setUser(p, null);
-    const r = { annotations: await count(), leaked: await leaked(), errors: p.errors };
+    const r = {
+      annotations: await count(), leaked: await leaked(), errors: p.errors,
+      note: await has('.pc-note-thread'), panel: await has('#pc-panel'),
+    };
     await p.close();
     assert(r.annotations === 0 && !r.leaked && !r.errors.length, JSON.stringify(r));
   });
