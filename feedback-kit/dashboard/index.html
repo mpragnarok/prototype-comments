@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>回饋檢視</title>
+<style>
+  body{margin:0;background:#fff}
+  .gate{max-width:420px;margin:18vh auto;padding:0 20px;color:#1d1f3d;font:15px/1.6 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif}
+  .gate h1{font-size:22px;margin:0 0 8px}
+  .gate p{color:#6b6c80;margin:0 0 18px}
+  .gate button{min-height:44px;padding:0 20px;border-radius:22px;border:0;background:#2b2d7c;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+  .gate .err{color:#b4232a;margin-top:14px}
+</style>
+</head>
+<body>
+<div id="app"><div class="gate"><h1>回饋檢視</h1><p>載入中…</p></div></div>
+<script type="module">
+/*
+ * 回饋檢視頁（正式版）。用網址指定看哪個產品：.../dashboard/?project=jenny-ortho
+ *
+ * 誰看得到：只有 Firestore 的 feedback-admins 裡有登記的 Google 帳號（見 ../firestore.rules）。
+ * 這一頁本身是公開的靜態檔，擋人的是規則，不是這一頁。
+ */
+import { STYLES, renderDashboard } from './view.js';
+import { loadFirebase, firebaseApp } from '../src/stores.js';
+
+// prototype-comments 的 Firebase 專案。apiKey 不是 secret，是公開的識別碼。
+const FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyCsJ8HK2Wo7FJSTxwdCk3cdnOBXThpTUPo',
+  authDomain: 'prototype-comments-27106.firebaseapp.com',
+  projectId: 'prototype-comments-27106',
+  storageBucket: 'prototype-comments-27106.firebasestorage.app',
+  messagingSenderId: '1010970126486',
+  appId: '1:1010970126486:web:9d1e055488207759aebab7',
+};
+
+const params = new URLSearchParams(location.search);
+const projectId = params.get('project') || 'jenny-ortho';
+const app = document.getElementById('app');
+document.head.append(Object.assign(document.createElement('style'), { textContent: STYLES }));
+
+const fb = await loadFirebase();
+const fapp = firebaseApp(fb, FIREBASE_CONFIG, 'feedback-dashboard');
+const db = fb.getFirestore(fapp);
+const auth = fb.getAuth(fapp);
+
+function gate(message, error) {
+  const box = document.createElement('div');
+  box.className = 'gate';
+  const h1 = Object.assign(document.createElement('h1'), { textContent: '回饋檢視' });
+  const p = Object.assign(document.createElement('p'), { textContent: message });
+  const btn = Object.assign(document.createElement('button'), { type: 'button', textContent: '用 Google 登入' });
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try { await fb.signInWithPopup(auth, new fb.GoogleAuthProvider()); }
+    catch (e) { gate('登入沒有完成，再試一次。', e); }
+  };
+  box.append(h1, p, btn);
+  if (error) box.append(Object.assign(document.createElement('p'), { className: 'err', textContent: error.code || String(error) }));
+  app.replaceChildren(box);
+}
+
+const source = {
+  async list() {
+    const q = fb.query(fb.collection(db, 'feedback', projectId, 'items'), fb.orderBy('createdAt', 'desc'), fb.limit(500));
+    const snap = await fb.getDocs(q);
+    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  },
+  async shot(id) {
+    const snap = await fb.getDoc(fb.doc(db, 'feedback', projectId, 'shots', id));
+    return snap.exists() ? snap.data() : null;
+  },
+  async update(id, patch) {
+    await fb.updateDoc(fb.doc(db, 'feedback', projectId, 'items', id), { ...patch, updatedAt: fb.serverTimestamp() });
+  },
+};
+
+fb.onAuthStateChanged(auth, (user) => {
+  if (!user || user.isAnonymous) return gate('只有登記過的帳號看得到回饋。');
+  const root = document.createElement('div');
+  app.replaceChildren(root);
+  renderDashboard(root, source, { title: '回饋', subtitle: `${projectId} · ${user.email}` });
+});
+</script>
+</body>
+</html>

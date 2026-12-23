@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>回饋掛件示範</title>
+<meta name="claude:search" content="回饋掛件的示範頁：一個假的診所病人清單上掛著回饋按鈕，按下去點畫面上任何地方就能留言，送出時附上遮蔽過的截圖、操作步驟、連線紀錄與裝置資訊。另一個分頁是回饋檢視後台，可以看每一則回饋的細節並改處理狀態。類似 Marker.io、BugHerd 的網頁回饋工具。">
+<style>
+:root{color-scheme:light;--ink:#1d1f3d;--soft:#6b6c80;--line:#e4e4ec;--accent:#2b2d7c;--lav:#b9a6e0}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:var(--ink);font:16px/1.55 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif;overflow-x:clip}
+nav{display:flex;gap:4px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#fff;z-index:5}
+nav strong{margin-right:auto;font-size:15px}
+nav a{padding:8px 14px;border-radius:18px;color:var(--ink);text-decoration:none;font-size:14px}
+nav a[aria-current=page]{background:#2b2d7c12;color:var(--accent);font-weight:700}
+.note{margin:0;padding:10px 16px;background:#f7f7fa;color:var(--soft);font-size:13.5px;border-bottom:1px solid var(--line)}
+main{max-width:1000px;margin:0 auto;padding:20px 16px 90px}
+h1{font-size:30px;line-height:1.1;margin:8px 0 4px}
+.lead{color:var(--soft);margin:0 0 18px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.tools input{flex:1;min-width:180px;font:inherit;font-size:16px;padding:8px 12px;border:1px solid var(--line);border-radius:10px}
+button.b{min-height:40px;padding:0 16px;border-radius:20px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
+button.b.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.years{display:flex;gap:6px;margin:0 0 12px;flex-wrap:wrap}
+.years button{min-height:34px;padding:0 12px;border-radius:17px;border:1px solid var(--line);background:#fff;font:inherit;font-size:13.5px;cursor:pointer}
+.years button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);font-weight:700}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+table{width:100%;border-collapse:collapse;font-size:14.5px}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{color:var(--soft);font-weight:600;background:#fafafc}
+tr:last-child td{border-bottom:0}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;background:#efeaf9;color:#4b3a7a;font-size:12.5px}
+.steps{margin:28px 0 0;padding:16px;border:1px solid var(--line);border-radius:12px;background:#fafafc}
+.steps h2{margin:0 0 6px;font-size:16px}
+.steps ol{margin:0;padding-left:20px;color:var(--soft);font-size:14.5px}
+#inbox{display:none}
+body.inbox #try{display:none}
+body.inbox #inbox{display:block}
+body.inbox .fbk-fab{display:none}
+:focus-visible{outline:3px solid #2b2d7c44;outline-offset:2px}
+</style>
+</head>
+<body>
+<nav>
+  <strong>回饋掛件示範</strong>
+  <a href="#try" id="nav-try">試用掛件</a>
+  <a href="#inbox" id="nav-inbox">回饋檢視頁</a>
+</nav>
+<p class="note">這是示範：下面的病人都是假資料，回饋只存在這個瀏覽器裡。正式版會存到 Firebase。</p>
+
+<section id="try">
+<main>
+  <h1>病人清單</h1>
+  <p class="lead">按右下角的「回饋」，再點畫面上任何地方試試。姓名、病歷號、生日和輸入框在截圖裡會變成灰塊。</p>
+  <div class="tools">
+    <input type="search" id="q" placeholder="搜尋姓名或病歷號" aria-label="搜尋病人">
+    <button class="b" type="button" id="reload" data-fb-id="reload-patients">重新載入</button>
+    <button class="b primary" type="button" id="export" data-fb-id="export-excel">匯出 Excel</button>
+  </div>
+  <div class="years" role="group" aria-label="開始治療年份" id="years"></div>
+  <div class="scroll">
+    <table data-fb-id="patient-table">
+      <thead><tr><th>病歷號</th><th>姓名</th><th>性別</th><th>生日</th><th>開始治療</th><th>療程</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <div class="steps">
+    <h2>可以這樣試</h2>
+    <ol>
+      <li>按「重新載入」或「匯出 Excel」（這兩個會故意失敗，連線紀錄和錯誤訊息就會有東西）。</li>
+      <li>按右下角「回饋」，點表格裡的某一列，寫一句話送出。</li>
+      <li>切到上面的「回饋檢視頁」，看那一則帶了哪些資料。</li>
+    </ol>
+  </div>
+</main>
+</section>
+
+<section id="inbox"><div id="dash"></div></section>
+
+<script type="module">
+{
+  const { initFeedbackKit } = await import('../src/feedback-kit.js');
+  const { renderDashboard, STYLES } = await import('../dashboard/view.js');
+  const { localStore } = await import('../src/stores.js');
+
+  // 假資料
+  const patients = [
+    ['25-018', '林雨晴', '女', '2012/03/14', '2025/02', '上顎擴張'],
+    ['25-021', '陳柏宇', '男', '2010/11/02', '2025/04', '固定式矯正'],
+    ['24-007', '王思妤', '女', '2009/06/27', '2024/01', '隱形矯正'],
+    ['24-033', '張家豪', '男', '2011/09/09', '2024/08', '固定式矯正'],
+    ['23-012', '黃詠晴', '女', '2008/01/30', '2023/05', '維持期'],
+    ['26-002', '吳承恩', '男', '2013/12/05', '2026/01', '評估中'],
+  ];
+  let year = '';
+  const rows = document.getElementById('rows');
+  function drawRows() {
+    const q = document.getElementById('q').value.trim();
+    const list = patients.filter(p => (!year || p[0].startsWith(year.slice(2))) && (!q || p[0].includes(q) || p[1].includes(q)));
+    rows.replaceChildren(...list.map(p => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = '<td data-fb-mask></td><td data-fb-mask></td><td></td><td data-fb-mask></td><td></td><td></td>';
+      p.forEach((v, i) => { if (i < 5) tr.children[i].textContent = v; });
+      const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = p[5];
+      tr.children[5].append(tag);
+      return tr;
+    }));
+  }
+  const years = document.getElementById('years');
+  for (const y of ['', '2023', '2024', '2025', '2026']) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = y || '全部'; b.dataset.year = y;
+    b.setAttribute('aria-pressed', String(y === year));
+    b.onclick = () => { year = y; for (const x of years.children) x.setAttribute('aria-pressed', String(x.dataset.year === year)); drawRows(); };
+    years.append(b);
+  }
+  document.getElementById('q').addEventListener('input', drawRows);
+  document.getElementById('reload').onclick = () => { fetch('./api/patients?year=' + (year || 'all')).catch(() => {}); };
+  document.getElementById('export').onclick = () => { setTimeout(() => { throw new Error('匯出失敗：找不到範本 export-template.xlsx'); }); };
+  drawRows();
+
+  initFeedbackKit({ projectId: 'demo', store: { type: 'local' }, appVersion: 'demo' });
+
+  // 回饋檢視頁（讀同一個瀏覽器裡的示範資料）
+  document.head.append(Object.assign(document.createElement('style'), { textContent: STYLES }));
+  const store = localStore({ projectId: 'demo' });
+  const source = {
+    list: async () => store.list().map(({ shot, ...rest }) => rest),
+    shot: async (id) => { const r = store.list().find(x => x.id === id); return r && r.shot ? { img: r.shot.dataUrl, w: r.shot.w, h: r.shot.h } : null; },
+    update: async (id, patch) => store.update(id, patch),
+  };
+  let dash = null;
+  function route() {
+    const inbox = location.hash === '#inbox';
+    document.body.classList.toggle('inbox', inbox);
+    document.getElementById('nav-try').setAttribute('aria-current', inbox ? 'false' : 'page');
+    document.getElementById('nav-inbox').setAttribute('aria-current', inbox ? 'page' : 'false');
+    if (inbox) {
+      if (!dash) dash = renderDashboard(document.getElementById('dash'), source, { title: '回饋', subtitle: '示範資料，只在這個瀏覽器' });
+      else dash.reload();
+    }
+  }
+  addEventListener('hashchange', route);
+  route();
+}
+</script>
+</body>
+</html>
