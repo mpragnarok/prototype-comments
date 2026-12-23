@@ -275,6 +275,148 @@ const seedComment = (over = {}) => ({ type: 'positional', screenId: 's1', x: 50,
     assert(left.bottom === '64px' && dflt.bottom === '64px', `兩者都應浮底 bottom:64px，實際 left=${left.bottom} default=${dflt.bottom}`);
   });
 
+  // ── 別人寫進資料庫的內容，不可以變成會執行的 HTML ──
+  // denyAnon：模擬規則不准匿名讀（jenny-ortho）——沒登入的訂閱只收到錯誤、收不到資料。
+  async function openFresh(comments, { user = USER, deferAuth = false, denyAnon = false } = {}) {
+    const p = await browser.newPage({ viewport: { width: 375, height: 700 } });
+    await p.goto(`http://localhost:${PORT}/test/e2e/harness.html`);
+    await p.waitForFunction(() => window.__pcTest?.ready);
+    p.errors = [];
+    p.on('pageerror', e => p.errors.push(e.message));
+    await p.evaluate(async ({ denyAnon, ...init }) => {
+      window.__fb = window.__pcTest.createMockFirebase(init);
+      if (denyAnon) {
+        const real = window.__fb.onSnapshot;
+        window.__fb.onSnapshot = (q, onChange, onError) => {
+          if (window.__fb.__state.user) return real(q, onChange, onError);
+          setTimeout(() => onError(new Error('permission-denied')), 0);
+          return () => {};
+        };
+      }
+      await window.__pcTest.init(window.__fb);
+    }, { user, comments, deferAuth, denyAnon });
+    if (user) await p.evaluate(u => window.__fb.__setUser(u), user);
+    await p.waitForTimeout(150);
+    return p;
+  }
+
+  await test('表情名稱是 HTML 標籤 → 當成文字顯示，不執行', async () => {
+    const evil = '<img src=x onerror="window.__x=1">';
+    const p = await openFresh([seedComment({ id: 'r1', reactions: { [evil]: [{ uid: 'u2', name: 'B' }], '👍': [{ uid: 'u2', name: 'B' }] } })]);
+    await p.click('.pc-annotation[data-comment-id="r1"]');
+    await p.waitForSelector('.pc-popover .pc-reaction-chip');
+    await p.waitForTimeout(200);
+    const r = await p.evaluate(() => ({
+      ran: !!window.__x,
+      img: !!document.querySelector('.pc-reaction-chip img'),
+      texts: [...document.querySelectorAll('.pc-popover .pc-reaction-chip')].map(c => c.textContent),
+    }));
+    await p.close();
+    assert(!r.ran && !r.img, JSON.stringify(r));
+    assert(r.texts.includes('👍 1'), `正常表情要照舊顯示，實際 ${JSON.stringify(r.texts)}`);
+  });
+
+  await test('頭像網址夾帶事件屬性 → @ 選單不執行，正常頭像照舊顯示', async () => {
+    const ok = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+    const p = await openFresh([
+      seedComment({ id: 'r1', authorUid: 'z1', authorName: 'Zed', authorPhoto: 'x" onerror="window.__y=1' }),
+      seedComment({ id: 'r2', authorUid: 'z2', authorName: 'Zoe', authorPhoto: ok, y: 200 }),
+    ]);
+    await p.click('.pc-annotation[data-comment-id="r1"]');
+    await p.locator('.pc-popover .pc-textarea').first().pressSequentially('@Z');
+    await p.waitForSelector('.pc-mention-opt');
+    await p.waitForTimeout(200);
+    const r = await p.evaluate(() => ({
+      ran: !!window.__y,
+      srcs: [...document.querySelectorAll('.pc-mention-opt img')].map(i => i.getAttribute('src')),
+      names: [...document.querySelectorAll('.pc-mention-opt')].map(o => o.textContent),
+    }));
+    await p.close();
+    assert(!r.ran, 'authorPhoto 被當成 HTML 執行');
+    assert(r.srcs.includes(ok) && r.names.includes('Zoe'), JSON.stringify(r));
+  });
+
+  await test('沒登入的訪客打開分享連結 → 看得到標註；登出後也還看得到', async () => {
+    const p = await openFresh([seedComment({ id: 'r1' })], { user: null, deferAuth: true });
+    const count = () => p.locator('.pc-annotation').count();
+    await p.evaluate(() => window.__fb.__setUser(null));
+    await p.waitForTimeout(150);
+    const guest = await count();
+    await p.evaluate(u => window.__fb.__setUser(u), USER);
+    await p.waitForTimeout(150);
+    await p.evaluate(() => window.__fb.__setUser(null));
+    await p.waitForTimeout(150);
+    const loggedOut = await count();
+    await p.close();
+    assert(guest === 1 && loggedOut === 1, `訪客 ${guest}、登出後 ${loggedOut}，都應為 1`);
+  });
+
+  const setUser = async (p, user) => {
+    await p.evaluate(u => window.__fb.__setUser(u), user);
+    await p.waitForTimeout(150);
+  };
+
+  await test('訪客點開標註 → 只能看，沒有 Resolve／回覆／刪除；已解決的仍標示由誰解決', async () => {
+    const p = await openFresh(
+      [seedComment({ id: 'r1', resolved: true, resolvedBy: '設計師 B' })], { user: null, deferAuth: true });
+    await setUser(p, null);
+    await p.click('.pc-annotation[data-comment-id="r1"]');
+    await p.waitForSelector('.pc-popover .pc-comment-item');
+    const r = await p.evaluate(() => ({
+      buttons: [...document.querySelectorAll('.pc-popover .pc-ci-actions button')].map(b => b.textContent),
+      by: document.querySelector('.pc-popover .pc-ci-resolved-by')?.textContent,
+      input: !!document.querySelector('.pc-popover textarea'),
+    }));
+    await p.close();
+    assert(!r.buttons.length && !r.input && r.by === '由 設計師 B 解決', JSON.stringify(r));
+  });
+
+  await test('換頁、登入登出都不會重複訂閱', async () => {
+    const p = await openFresh([seedComment({ id: 'r1' })], { user: null, deferAuth: true });
+    const listeners = () => p.evaluate(() => window.__fb.__state.snapListeners.size);
+    const changeScreen = async () => {
+      await p.evaluate(() => document.dispatchEvent(new CustomEvent('pc:screen-change')));
+      await p.waitForTimeout(100);
+    };
+    const seen = [];
+    await setUser(p, null);
+    await changeScreen(); await changeScreen();
+    seen.push(await listeners());
+    await setUser(p, USER);
+    await changeScreen(); await changeScreen();
+    seen.push(await listeners());
+    await setUser(p, null);
+    seen.push(await listeners());
+    await p.close();
+    // 訪客只有本頁留言一個；登入後多一個全部留言清單。
+    assert(JSON.stringify(seen) === '[1,2,1]', JSON.stringify(seen));
+  });
+
+  await test('規則不准匿名讀 → 訪客畫面空白不報錯；登出後不殘留留言內容', async () => {
+    const p = await openFresh([
+      seedComment({ id: 'r1', body: '診所內部意見' }),
+      seedComment({ id: 'n1', type: 'note', noteKey: 'UI::備註一', noteTag: 'UI', noteText: '備註一', body: '診所內部備註' }),
+    ], { user: null, deferAuth: true, denyAnon: true });
+    await p.evaluate(() => {
+      const row = document.createElement('div');
+      row.className = 'eng-note-row'; row.dataset.tag = 'UI'; row.dataset.text = '備註一';
+      document.body.appendChild(row);
+    });
+    const leaked = () => p.evaluate(() => document.body.innerText.includes('診所內部'));
+    const count = () => p.locator('.pc-annotation').count();
+    await setUser(p, null);
+    assert(await count() === 0 && !await leaked(), '訪客不該看到任何內容');
+    await setUser(p, USER);
+    assert(await count() === 1, '登入後要看得到');
+    await p.click('.pc-note-comment-btn');
+    await p.click('.pc-annotation[data-comment-id="r1"]');
+    assert(await leaked(), '登入中應看得到內容');
+    await setUser(p, null);
+    const r = { annotations: await count(), leaked: await leaked(), errors: p.errors };
+    await p.close();
+    assert(r.annotations === 0 && !r.leaked && !r.errors.length, JSON.stringify(r));
+  });
+
   await browser.close();
   server.close();
   console.log(`\n${pass} passed, ${fail} failed`);
