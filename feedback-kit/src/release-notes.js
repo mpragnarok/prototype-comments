@@ -40,16 +40,24 @@ html[${UNREAD_ATTR}] .fbr-btn::after{content:"";content:"" / "有新內容";disp
 .fbr-head h2{margin:0;font-size:18px;font-weight:700;line-height:1.4}
 .fbr-x{min-width:44px;min-height:44px;padding:0 10px;border:0;border-radius:22px;background:none;color:#6b6c80;font:500 14px/1 ${FONT};cursor:pointer}
 .fbr-x:hover{color:#1d1f3d}
-.fbr-x:focus-visible,.fbr-btn:focus-visible,.fbr-retry:focus-visible{outline:3px solid ${accent}55;outline-offset:1px}
-.fbr-body{padding:0 20px 28px}
-.fbr-rel{padding:16px 0;border-top:1px solid #ececf2}
-.fbr-rel:first-child{border-top:0;padding-top:4px}
+.fbr-x:focus-visible,.fbr-btn:focus-visible,.fbr-old summary:focus-visible,.fbr-retry:focus-visible{outline:3px solid ${accent}55;outline-offset:1px}
+.fbr-body{padding:0 20px 24px}
+.fbr-rel{padding:4px 0 18px}
 .fbr-date{display:flex;gap:8px;align-items:center;color:#6b6c80;font-size:13px}
-.fbr-new{color:#c8323a;font-weight:600}
-article.fbr-rel h3{margin:2px 0 8px;color:inherit;font-size:16px;font-weight:700;line-height:1.45;overflow-wrap:anywhere}
+.fbr-new{padding:0 7px;border-radius:9px;background:#c8323a;color:#fff;font-size:12px;font-weight:600;line-height:18px}
+.fbr-rel h3{margin:4px 0 12px;color:inherit;font-size:20px;font-weight:700;line-height:1.35;overflow-wrap:anywhere}
 .fbr-rel ul{list-style:none;margin:0;padding:0}
-.fbr-rel li{display:grid;grid-template-columns:2.6em minmax(0,1fr);gap:8px;padding:3px 0;overflow-wrap:anywhere}
-.fbr-kind{color:${accent};font-size:13px;font-weight:600;line-height:24px}
+.fbr-rel li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:start;padding:5px 0;overflow-wrap:anywhere}
+.fbr-kind{padding:0 8px;border-radius:6px;background:${accent}14;color:${accent};font-size:13px;font-weight:600;line-height:24px}
+.fbr-kind[data-kind=better]{background:#f0f0f3;color:#55566a}
+.fbr-kind[data-kind=fixed]{background:#e5f3ec;color:#1b6b43}
+.fbr-old{border-top:1px solid #ececf2}
+.fbr-old summary{display:flex;gap:10px;align-items:baseline;min-height:44px;padding:11px 0;cursor:pointer;list-style:none;font-weight:600;line-height:1.45}
+.fbr-old summary::-webkit-details-marker{display:none}
+.fbr-old summary::after{content:"";flex:none;align-self:center;width:7px;height:7px;margin:0 4px 0 auto;border:solid #8a8b9c;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.fbr-old[open] summary::after{transform:rotate(-135deg)}
+.fbr-old summary .fbr-date{flex:none;font-weight:400}
+.fbr-old ul{padding-bottom:12px}
 .fbr-msg{margin:0;padding:12px 0;color:#6b6c80}
 .fbr-retry{min-height:40px;padding:0 16px;border:1px solid #d4d4df;border-radius:20px;background:#fff;color:#1d1f3d;font:600 14px/1 ${FONT};cursor:pointer}
 `;
@@ -67,15 +75,21 @@ function el(tag, attrs = {}, ...kids) {
   return n;
 }
 
-/** 一則公告的畫面。檢視頁的預覽也用這個，寫的人看到的就是使用者會看到的。文字一律當純文字。 */
-export function releaseView(rel, { isNew = false } = {}) {
+/**
+ * 一則公告的畫面。檢視頁的預覽也用這個，寫的人看到的就是使用者會看到的。文字一律當純文字。
+ * folded：舊的、看過的只留日期和標題，要看再點開，一打開面板只需要讀最新那則。
+ */
+export function releaseView(rel, { isNew = false, folded = false } = {}) {
+  const when = [fmtDate(rel.publishedAt), rel.version].filter(Boolean).join(' · ');
+  const items = el('ul', {}, ...(rel.items || []).map(it => el('li', {},
+    el('span', { class: 'fbr-kind', 'data-kind': it.kind, text: kindLabel(it.kind) }), el('span', { text: it.text }))));
+  if (folded) {
+    return el('details', { class: 'fbr-old' },
+      el('summary', {}, el('span', { class: 'fbr-date', text: when }), el('span', { text: rel.title || '' })), items);
+  }
   return el('article', { class: 'fbr-rel' },
-    el('div', { class: 'fbr-date' },
-      el('span', { text: [fmtDate(rel.publishedAt), rel.version].filter(Boolean).join(' · ') }),
-      isNew ? el('span', { class: 'fbr-new', text: '新' }) : null),
-    el('h3', { text: rel.title || '' }),
-    el('ul', {}, ...(rel.items || []).map(it => el('li', {},
-      el('span', { class: 'fbr-kind', text: kindLabel(it.kind) }), el('span', { text: it.text })))));
+    el('div', { class: 'fbr-date' }, el('span', { text: when }), isNew ? el('span', { class: 'fbr-new', text: '新' }) : null),
+    el('h3', { text: rel.title || '' }), items);
 }
 export const releaseStyles = (accent = '#2b2d7c', trigger = '') => styles(accent, trigger);
 
@@ -122,7 +136,10 @@ export function initReleaseNotes(opts = {}) {
       return body.replaceChildren(el('p', { class: 'fbr-msg', text: '現在讀不到更新內容。' }), retry);
     }
     if (!state.releases.length) return body.replaceChildren(el('p', { class: 'fbr-msg', text: '還沒有更新公告。' }));
-    body.replaceChildren(...state.releases.map(r => releaseView(r, { isNew: r.publishedAt > seenBefore })));
+    body.replaceChildren(...state.releases.map((r, i) => {
+      const isNew = r.publishedAt > seenBefore;
+      return releaseView(r, { isNew, folded: i > 0 && !isNew });
+    }));
   }
 
   /** 面板開著、內容也讀到了，才算看過。 */
