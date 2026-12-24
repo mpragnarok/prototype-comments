@@ -88,3 +88,13 @@ assert.equal(resolvePlacement({ offset: 99999 }).css.right, '400px', '離邊太�
 
 console.warn = warn;
 console.log('placement ok');
+
+// 截圖套件可以直接給模組（網頁自己打包的 modern-screenshot），不必從 CDN 載
+{
+  const { captureViewport } = await import('../src/screenshot.js');
+  let called = false;
+  const lib = { domToCanvas: async () => { called = true; throw new Error('jsdom 沒有 canvas'); } };
+  await captureViewport({ maskSel: '[data-fb-mask]', lib }).catch(() => {});
+  assert.ok(called, '傳模組物件時直接用它，不去 import 網址');
+  console.log('screenshot lib object ok');
+}

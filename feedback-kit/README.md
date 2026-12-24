@@ -107,6 +107,7 @@ initFeedbackKit({ ..., store: { type: 'firebase', app: getApp(), sdk } });
 | `label`、`accent` | 按鈕文字（預設「回饋」）、主色 |
 | `position`、`offset`、`launcher` | 按鈕位置、離邊距離、`button`／`tab`／`none`，見上面「按鈕放哪裡」 |
 | `screenshot`、`trail`、`network`、`errors` | 傳 `false` 關掉那一項 |
+| `screenshotLib` | 截圖套件，預設從 jsdelivr 載 modern-screenshot 4.7.0；可傳網址，或網頁自己打包的模組（`await import('modern-screenshot')`），CSP 就不必開 jsdelivr |
 | `ignoreHosts` | 不記哪些主機的連線（資料庫自己的連線已自動排除） |
 | `onSent(item)` | 送出成功後呼叫 |
 
