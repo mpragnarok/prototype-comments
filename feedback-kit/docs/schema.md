@@ -14,7 +14,7 @@ Firebase 原樣存；Supabase 欄位轉成 snake_case（見 `backends/supabase.s
 | `page` | string | 頁面路徑，id 段落已換成 `:id`，例如 `/patients/:id` |
 | `url` | string | 完整網址，id 換成 `:id`、query 只留鍵：`/patients/:id?tab=…` |
 | `target` | object \| null | 點的位置；`null` 表示沒指定 |
-| `target.selector` | string | CSS selector |
+| `target.selector` | string | CSS selector；夾著病人資料的 id／`data-*` 不用，退回位置路徑 |
 | `target.anchorId` / `anchorAttr` | string \| null | `data-fb-id` 或 `id` 錨點 |
 | `target.text` | string | 元素上的字，遮蔽區換成「［已遮蔽］」，300 字內 |
 | `target.tag` | string | 元素標籤 |
@@ -42,6 +42,6 @@ Firebase 原樣存；Supabase 欄位轉成 snake_case（見 `backends/supabase.s
 
 **Request**：`{ t, kind: 'fetch'|'xhr', method, url, status, ok, ms, error? }`。不含任何請求或回應內容。
 
-**ErrorEntry**：`{ t, type: 'error'|'rejection'|'console', message, where }`，`message` 300 字內。
+**ErrorEntry**：`{ t, type: 'error'|'rejection'|'console', message, where }`，`message` 300 字內，已遮蔽（遮蔽區的字 →「［已遮蔽］」，4 位以上數字串、email、長 id → `:id`，物件只留欄位名稱）。
 
 `t` 都是毫秒時間戳。

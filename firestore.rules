@@ -125,7 +125,7 @@ service cloud.firestore {
     // 規則來源：feedback-kit/backends/firestore.feedback.rules（改那份，再同步到這裡）。
     //
     // 資料：
-    //   feedback-meta/owner             這個 Firebase 專案的回饋擁有者（第一個在檢視頁建產品的人）
+    //   feedback-meta/owner             這個 Firebase 專案的回饋擁有者 uid（第一個在檢視頁建產品的人）
     //   feedback/{projectId}            一個產品的設定：ownerUid、admins（email 清單）
     //   feedback/{projectId}/items/{id} 一則回饋
     //   feedback/{projectId}/shots/{id} 那則的截圖
@@ -152,12 +152,13 @@ service cloud.firestore {
         && fbkEmail() in get(/databases/$(database)/documents/feedback/$(projectId)).data.admins;
     }
 
+    // 只存 uid，不存 email；只有擁有者本人讀得到（文件還不存在時誰都能確認「還沒有人佔」）。
+    // 掛件用的匿名登入也是 request.auth != null，所以這裡不能只看有沒有登入。
     match /feedback-meta/owner {
-      allow read: if request.auth != null;
+      allow read: if fbkSignedIn() && (resource == null || resource.data.uid == request.auth.uid);
       allow create: if fbkSignedIn()
-        && request.resource.data.keys().hasOnly(['uid', 'email'])
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.email == fbkEmail();
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid;
       allow update, delete: if false;
     }
 

@@ -5,7 +5,12 @@
  * 順序：id → data-fb-id / data-testid 等 → nth-of-type 位置路徑。
  * 每條捷徑都要 querySelector 回到同一個元素才採用——MUI 圖示會自帶重複的
  * data-testid，不驗唯一性的話標記會靜靜錨到別人身上。
+ *
+ * 值裡夾著病歷號、姓名、電話的 id／data-*（#patient-25-018）也不用：selector 會跟著回饋存上雲端。
+ * 那種元素退回 nth-of-type 位置路徑，改版後比較容易對不回去，但不會外洩。
  */
+import { isSafeToken } from './capture.js';
+
 export const ANCHOR_DATA_ATTRS = ['data-fb-id', 'data-testid', 'data-test', 'data-cy', 'data-id'];
 
 export function cssEscape(s) {
@@ -30,15 +35,16 @@ function resolvesTo(sel, el) {
   } catch { return false; }
 }
 
-export function cssSelectorFor(el) {
+export function cssSelectorFor(el, { maskedValues = [] } = {}) {
   if (!el || !el.tagName) return null;
-  if (el.id) {
+  const ok = (v) => isSafeToken(v, maskedValues);
+  if (el.id && ok(el.id)) {
     const byId = '#' + cssEscape(el.id);
     if (resolvesTo(byId, el)) return byId;
   }
   for (const attr of ANCHOR_DATA_ATTRS) {
     const v = el.getAttribute && el.getAttribute(attr);
-    if (!v) continue;
+    if (!v || !ok(v)) continue;
     const byAttr = `[${attr}="${cssEscape(v)}"]`;
     if (resolvesTo(byAttr, el)) return byAttr;
   }
@@ -47,13 +53,13 @@ export function cssSelectorFor(el) {
   while (cur && cur.tagName) {
     const tag = cur.tagName.toLowerCase();
     if (tag === 'html' || tag === 'body') break;
-    if (cur.id) {
+    if (cur.id && ok(cur.id)) {
       const byId = '#' + cssEscape(cur.id);
       if (resolvesTo(byId, cur)) { parts.unshift(byId); break; }
     }
     const hit = cur.getAttribute
       && ANCHOR_DATA_ATTRS.map(a => [a, cur.getAttribute(a)])
-        .find(([a, x]) => x && resolvesTo(`[${a}="${cssEscape(x)}"]`, cur));
+        .find(([a, x]) => x && ok(x) && resolvesTo(`[${a}="${cssEscape(x)}"]`, cur));
     if (hit) { parts.unshift(`[${hit[0]}="${cssEscape(hit[1])}"]`); break; }
     const n = nthOfType(cur);
     parts.unshift(n ? `${tag}:nth-of-type(${n})` : tag);

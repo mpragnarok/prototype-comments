@@ -21,7 +21,7 @@
  */
 import { anchorFor } from './anchor.js';
 import { cssSelectorFor } from './selector.js';
-import { maskSelector, safeText, normalizePath, redactUrl, collectEnv,
+import { maskSelector, safeText, normalizePath, redactUrl, collectEnv, collectMaskedValues, scrubText,
   createTrail, createNetworkLog, createErrorLog, OWN_ATTR, DEFAULT_IGNORE_HOSTS } from './capture.js';
 import { captureViewport } from './screenshot.js';
 import { createAdapter } from './adapters/index.js';
@@ -86,7 +86,7 @@ export function initFeedbackKit(opts = {}) {
   const trail = opts.trail === false ? null : createTrail({ maskSel, page });
   const network = opts.network === false ? null
     : createNetworkLog({ ignoreHosts: [...DEFAULT_IGNORE_HOSTS, ...(store.hosts || []), ...(opts.ignoreHosts || [])] });
-  const errors = opts.errors === false ? null : createErrorLog();
+  const errors = opts.errors === false ? null : createErrorLog({ maskSel });
   patchHistory();
   trail?.start(); network?.start(); errors?.start();
 
@@ -121,10 +121,11 @@ export function initFeedbackKit(opts = {}) {
     let whereText = '整個頁面';
     if (node) {
       const r = node.getBoundingClientRect();
-      const text = safeText(node, maskSel, 300);
+      const masked = collectMaskedValues(maskSel);
+      const text = scrubText(safeText(node, maskSel, 300), masked);
       target = {
-        selector: cssSelectorFor(node),
-        ...anchorFor(node),
+        selector: cssSelectorFor(node, { maskedValues: masked }),
+        ...anchorFor(node, { maskedValues: masked }),
         text,
         tag: node.tagName.toLowerCase(),
         rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
@@ -178,6 +179,13 @@ export function initFeedbackKit(opts = {}) {
         await Promise.race([state.shotJob, new Promise(r => setTimeout(r, 4000))]);
       }
       const shot = ui.shotToggle.checked && state.shot ? state.shot : null;
+      // 送出前再用畫面上現在的遮蔽區比對一次：記錄當下沒遮到的，這裡補上
+      const masked = collectMaskedValues(maskSel);
+      const scrubbed = (list, keys) => list.map((x) => {
+        const y = { ...x };
+        for (const k of keys) if (typeof y[k] === 'string') y[k] = scrubText(y[k], masked);
+        return y;
+      });
       const item = {
         v: 1,
         projectId: opts.projectId,
@@ -188,9 +196,9 @@ export function initFeedbackKit(opts = {}) {
         reporter: reporter.slice(0, 40),
         target: state.pending.target,
         env: collectEnv(window),
-        trail: trail ? trail.list() : [],
+        trail: trail ? scrubbed(trail.list(), ['target', 'text']) : [],
         network: network ? network.list() : [],
-        errors: errors ? errors.list() : [],
+        errors: errors ? scrubbed(errors.list(), ['message']) : [],
         app: { version: String(opts.appVersion || '').slice(0, 40), kit: VERSION, ...cleanMeta(opts.meta) },
         status: 'new',
         sentAt: Date.now(),

@@ -80,3 +80,20 @@ test('repo 根目錄的 firestore.rules 跟 backends/ 那份同步', () => {
   const full = readFileSync(here('../backends/firestore.rules'), 'utf8');
   for (const line of body) assert.ok(full.includes(line), `backends/firestore.rules 少了這行：${line.trim()}`);
 });
+
+test('擁有者的 email 不會被別人讀到（2026-12-24 掃描找到的漏洞）', () => {
+  const here = (p) => fileURLToPath(new URL(p, import.meta.url));
+  for (const file of ['../backends/firestore.feedback.rules', '../backends/firestore.rules', '../../firestore.rules']) {
+    const rules = readFileSync(here(file), 'utf8');
+    const block = rules.slice(rules.indexOf('match /feedback-meta/owner'), rules.indexOf('match /feedback/{projectId} {'));
+    assert.ok(block.includes("hasOnly(['uid'])"), `${file}：擁有者文件只能存 uid`);
+    assert.ok(!/allow read: if request\.auth != null;/.test(block), `${file}：匿名登入也算 request.auth != null，不能只看這個`);
+    assert.ok(block.includes('resource.data.uid == request.auth.uid'), `${file}：只有擁有者本人讀得到`);
+  }
+  const sql = readFileSync(here('../backends/supabase.sql'), 'utf8');
+  const policy = sql.split('\n').find(l => l.startsWith('create policy "read owner"'));
+  assert.ok(policy && !/using \(true\)/.test(policy), 'Supabase：feedback_owner 不能讓所有登入者都讀');
+  assert.ok(/function feedback_owner_status\(\)/.test(sql) && /revoke execute on function feedback_owner_status\(\) from public, anon/.test(sql));
+  const adapter = readFileSync(here('../src/adapters/firebase.js'), 'utf8');
+  assert.ok(adapter.includes('setDoc(ownerRef, { uid: u.uid })'), 'Firebase 接法寫入擁有者時只寫 uid');
+});

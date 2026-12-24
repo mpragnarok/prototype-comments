@@ -9,7 +9,7 @@ const { JSDOM } = require('jsdom');
 const dom = new JSDOM(`<!DOCTYPE html><body>
   <button id="reload" data-fb-id="reload-patients">重新載入</button>
   <input id="q" value="林雨晴">
-  <table><tbody><tr id="r1"><td data-fb-mask>25-018</td><td data-fb-mask>林雨晴</td><td>女</td><td class="plan">上顎擴張</td></tr></tbody></table>
+  <table><tbody><tr id="r1"><td data-fb-mask>25-018</td><td data-fb-mask data-testid="name-林雨晴" id="pt-25-018">林雨晴</td><td>女</td><td class="plan">上顎擴張</td></tr></tbody></table>
 </body>`, { url: 'https://clinic.example.com/patients/25-018?tab=visits', pretendToBeVisual: true });
 const w = dom.window;
 for (const k of ['window', 'document', 'location', 'history', 'localStorage', 'navigator', 'Element', 'Node', 'Event',
@@ -35,6 +35,9 @@ await w.fetch('/api/patients/25-018?name=林雨晴');
 const q = document.getElementById('q');
 q.dispatchEvent(new w.Event('change', { bubbles: true }));
 w.dispatchEvent(Object.assign(new w.Event('error'), { message: 'TypeError: x is undefined', filename: 'https://clinic.example.com/app/26-001.js', lineno: 9 }));
+// 程式把整包病人資料丟進 console、錯誤訊息裡夾著姓名：都不能原樣送出
+console.error('save failed', { name: '林雨晴', recordNo: '25-018' });   // 掛件包過的 console.error
+w.dispatchEvent(Object.assign(new w.Event('error'), { message: 'Error: 找不到病人 林雨晴', filename: '', lineno: 0 }));
 await new Promise(r => setTimeout(r, 10));
 
 // 進回饋模式、點病人姓名那一格
@@ -71,7 +74,10 @@ assert.equal(item.hasShot, false, 'jsdom 拍不了圖，要退回不附截圖而
 assert.ok(item.trail.some(s => s.type === 'click' && s.target === 'button[reload-patients]'));
 assert.ok(item.trail.some(s => s.type === 'input' && !s.text.includes('林')), '輸入框只記有輸入');
 assert.ok(item.network.some(n => n.status === 404 && n.url === '/api/patients/:id?name=…'), JSON.stringify(item.network));
-assert.ok(item.errors.some(e => e.message.includes('TypeError') && e.where === '/app/26-001.js:9'), JSON.stringify(item.errors));
+assert.ok(item.errors.some(e => e.message.includes('TypeError') && e.where === '/app/:id:9'), JSON.stringify(item.errors));
+assert.ok(item.errors.some(e => e.type === 'console' && e.message === 'save failed {name, recordNo}'), JSON.stringify(item.errors));
+assert.ok(item.errors.some(e => e.message === 'Error: 找不到病人 ［已遮蔽］'), JSON.stringify(item.errors));
+assert.ok(!item.target.selector.includes('25-018') && !(item.target.anchorId || '').includes('25-018'), JSON.stringify(item.target));
 assert.equal(item.app.version, '1.2.3');
 assert.ok(item.env.ua.length > 0);
 const all = JSON.stringify(item);
