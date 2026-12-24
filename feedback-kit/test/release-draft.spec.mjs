@@ -3,15 +3,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { main, toDraft } from '../tools/release-draft.mjs';
 import { firebaseAdapter } from '../src/adapters/firebase.js';
+import { EXAMPLES } from '../src/release-format.js';
 
 const TOOL = fileURLToPath(new URL('../tools/release-draft.mjs', import.meta.url));
 const TOKEN = 'ya29.SECRET-token-value';
 const DOCS = 'projects/my-gcp/databases/(default)/documents';
 const HOME = `${DOCS}/feedback/my-app`;
-const GOOD = { title: '清單更好找了', items: [{ kind: 'new', text: '可以用日期找' }, { kind: 'fixed', text: '沒填電話也能存檔' }] };
+const GOOD = { title: '報表可以列印了', items: [{ kind: 'new', text: '報表頁多了列印按鈕' }, { kind: 'fixed', text: '手機上選日期不會跑出畫面' }] };
 const ARGS = ['--firebase-project', 'my-gcp', '--project', 'my-app', '--id', 'v1.2.0', '--file', '-'];
 
 const reply = (status, body) => new Response(JSON.stringify(body), { status });
@@ -169,6 +171,26 @@ const SECRETS = [
   ['commit 代號', '修好 660e62bd1f0a9c3e 帶來的問題'],
 ];
 
+const MORE = {
+  網址: ['lin.ee/x', 'bit.ly/x', 'youtu.be/x', 'vitallink.ca/help', 'example.museum/a', 'app.jubo.health', 'a.b.museum',
+    'jubo.health', '10.0.0.12:8080', '10.0.0.12/admin'],
+  卡號: ['PSG-5', 'P2-1234', 'PSG 1234', 'PSG1234', 'psg_1234', 'PSG—1234', 'ABC_12', 'abc-123', 'PSG\u200b-1234'],
+  'PR 編號': ['PR 123', 'PR123', 'MR !2659', 'pull/123', '# 123', 'merge_requests/12'],
+  手機號碼: ['0912.345.678', '(0912)345678', '0912—345—678', '09-1234-5678', '00886912345678', '+886-(0)912-345-678',
+    '0912\u200b345\u200b678'],
+  身分證字號: ['A-123-456-789', 'A 123456789', 'A1234\u200b56789'],
+  'commit 代號': ['v1.2.0-3-g3f508db', 'v1.2.0-3-gdeadbee', 'a1'.repeat(32)],
+};
+
+for (const [kind, texts] of Object.entries(MORE)) {
+  test(`換個寫法的${kind}一樣擋`, () => {
+    for (const text of texts) {
+      const input = { title: '修好了', items: [{ kind: 'fixed', text: `看 ${text} 這裡` }] };
+      assert.throws(() => toDraft(JSON.stringify(input)), new RegExp(`第 1 件裡有${kind}`), text);
+    }
+  });
+}
+
 test('不該給使用者看的內容擋下：說第幾件、哪一類，不回印內容', async () => {
   for (const [kind, text] of SECRETS) {
     const input = { ...GOOD, items: [GOOD.items[0], { kind: 'fixed', text }] };
@@ -184,8 +206,33 @@ test('標題和版本號也檢查', async () => {
 });
 
 test('一般的句子不會被誤擋', () => {
-  const texts = ['2026.12.24 起可以匯出', '最多可以選 1000000 筆', '支援 iPhone 15', '速度快了 1.5 倍', '清單裡的 facebook 圖示換了'];
-  assert.equal(toDraft(JSON.stringify({ title: '版本 2.0', version: '2026.12.24', items: texts.map(text => ({ kind: 'better', text })) })).items.length, 5);
+  const texts = ['2026.12.24 起可以匯出', '最多可以選 1000000 筆', '支援 iPhone 15', '速度快了 1.5 倍', '清單裡的 facebook 圖示換了',
+    '版本 1.2.3 上線', '版本 1.2.3.4 上線', '2026.09.12-2026.10.12 開放登記', '可以記錄 COVID-19 疫苗', '匯出改用 UTF-8 和 UTF-16', '通過 ISO-27001 稽核',
+    '背景改成 #000000', '主色換成 #2B2D7C'];
+  const input = { title: '版本 2.0', version: '2026.12.24', items: texts.map(text => ({ kind: 'better', text })) };
+  assert.equal(toDraft(JSON.stringify(input)).items.length, texts.length);
+});
+
+test('例外的字旁邊有真卡號，照樣擋', () => {
+  for (const text of ['UTF-8 匯出 PSG-1234', 'COVID-19-PSG-1234', '#000000 和 #123', 'ISO-27001 PR 12', 'XUTF-8']) {
+    assert.throws(() => toDraft(JSON.stringify({ title: '修好了', items: [{ kind: 'fixed', text }] })), /第 1 件裡有/, text);
+  }
+});
+
+test('檢視頁的範例原文，存之前就擋', async () => {
+  for (const example of EXAMPLES) {
+    const { store } = await stopped({ input: { ...GOOD, title: example.title } }, /標題還是.*範例/);
+    assert.equal(store.calls.length, 0);
+    for (const item of example.items) {
+      await stopped({ input: { ...GOOD, items: [GOOD.items[0], item] } }, /第 2 件還是.*範例/);
+    }
+  }
+});
+
+test('文件裡的範例 JSON 真的存得進去', () => {
+  const doc = readFileSync(new URL('../docs/releases.md', import.meta.url), 'utf8');
+  const [, json] = doc.split('## 讓 AI 寫草稿')[1].match(/```json\n([\s\S]*?)```/);
+  assert.equal(toDraft(json).items.length, 2);
 });
 
 test('格式不對就停，跟資料庫規則和檢視頁的限制一樣', async () => {
@@ -230,6 +277,71 @@ test('代號不能含斜線或跳出路徑，參數打錯也停', async () => {
     assert.equal(store.calls.length, 0);
   }
   await stopped({ args: swap('--file', '/no/such/file.json') }, /讀不到/);
+});
+
+const LAST = ['--firebase-project', 'my-gcp', '--project', 'my-app', '--last'];
+const onQuery = (answer, docs) => fakeStore({ docs, override: (path) => (path.endsWith(':runQuery') ? answer() : null) });
+const RELEASE = { name: `${HOME}/releases/v1.1.0`, fields: { title: { stringValue: '上一版\n第二行' }, version: { stringValue: '1.1.0' },
+  publishedAt: { timestampValue: '2026-12-01T02:03:04Z' } } };
+
+test('--last 印出最近發布的那則，只讀不寫', async () => {
+  const store = onQuery(() => reply(200, [{ document: RELEASE, readTime: 'x' }]));
+  const { code, output } = await cli({ args: LAST, store });
+  assert.equal(code, 0, output);
+  assert.deepEqual(JSON.parse(output), { id: 'v1.1.0', version: '1.1.0', title: '上一版\n第二行', publishedAt: '2026-12-01T02:03:04Z' });
+  const [, query] = store.calls;
+  assert.equal(query.url, `https://firestore.googleapis.com/v1/${HOME}:runQuery`);
+  assert.deepEqual(JSON.parse(query.body).structuredQuery, { from: [{ collectionId: 'releases' }],
+    orderBy: [{ field: { fieldPath: 'publishedAt' }, direction: 'DESCENDING' }], limit: 1 });
+  assert.ok(store.calls.every(c => !c.path.endsWith(':commit')));
+});
+
+test('--last：沒發布過就明講', async () => {
+  const { code, output } = await cli({ args: LAST, store: onQuery(() => reply(200, [{ readTime: 'x' }])) });
+  assert.equal(code, 0, output);
+  assert.match(output, /還沒有發布過/);
+});
+
+test('--last：查不到不能講成沒有', async () => {
+  const broken = [
+    [() => reply(403, [{ error: { status: 'PERMISSION_DENIED' } }]), /沒有權限/],
+    [() => reply(400, [{ error: { status: 'FAILED_PRECONDITION' } }]), /FAILED_PRECONDITION/],
+    [() => reply(200, []), /查詢失敗/],
+    [() => reply(200, {}), /查詢失敗/],
+    [() => reply(200, [{ error: { status: 'INTERNAL' } }]), /查詢失敗/],
+    [() => new Response('<html></html>', { status: 200 }), /查詢失敗/],
+    [() => reply(200, [{ document: { name: RELEASE.name, fields: {} } }]), /資料不完整/],
+  ];
+  for (const [answer, message] of broken) {
+    const r = await stopped({ args: LAST, store: onQuery(answer) }, message);
+    assert.doesNotMatch(r.output, /還沒有發布過/);
+  }
+  await stopped({ args: LAST, store: onQuery(() => reply(200, [{ readTime: 'x' }]), []) }, /找不到這個產品/);
+  await stopped({ args: [...LAST, '--id', 'v1'] }, /--last 只能配/);
+  await stopped({ args: [...LAST, '--dry-run'] }, /--last 只能配/);
+});
+
+test('伺服器回的代碼只印認得的', async () => {
+  const store = fakeStore({ override: () => reply(500, { error: { status: 'SOMETHING_PRIVATE' } }) });
+  const { output } = await stopped({ store }, /代碼 未知/);
+  assert.doesNotMatch(output, /SOMETHING/);
+});
+
+test('每個請求都不跟轉址、都有 30 秒逾時', async (t) => {
+  const timeout = t.mock.method(AbortSignal, 'timeout');
+  const { code, store, output } = await cli();
+  assert.equal(code, 0, output);
+  assert.equal(timeout.mock.callCount(), store.calls.length);
+  assert.ok(timeout.mock.calls.every(c => c.arguments[0] === 30000));
+  assert.ok(store.calls.every(c => c.redirect === 'error' && c.signal instanceof AbortSignal));
+});
+
+test('沒預期到的錯誤，不印原本的訊息', async () => {
+  const errors = [];
+  const code = await main([...ARGS, '--dry-run'], { env: {}, fetch: fakeStore().fetch, getToken: () => TOKEN,
+    readStdin: () => JSON.stringify(GOOD), log: () => { throw new Error('PRIVATE detail'); }, logError: (line) => errors.push(line) });
+  assert.equal(code, 1);
+  assert.deepEqual(errors, ['出了沒預期到的錯誤，什麼都沒確認存下。']);
 });
 
 /** 真的用指令跑一次，對本機的假伺服器。 */

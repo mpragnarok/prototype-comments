@@ -45,6 +45,18 @@ export function missingToPublish(data) {
   return '';
 }
 
+/** 一按就填進去的範例。改過才能發布，見 exampleLeft()。 */
+export const EXAMPLES = [
+  { label: '新功能', title: '可以匯出成 Excel 了', items: [
+    { kind: 'new', text: '清單右上角多了「匯出」按鈕' }, { kind: 'new', text: '可以只匯出選起來的幾筆' }] },
+  { label: '變好用', title: '清單更好找了', items: [
+    { kind: 'better', text: '搜尋變快，打字就有結果' }, { kind: 'better', text: '最近看過的排在最前面' }] },
+  { label: '修好問題', title: '存檔的問題修好了', items: [
+    { kind: 'fixed', text: '沒填電話也能存檔' }, { kind: 'fixed', text: '手機上「儲存」不會再被蓋住' }] },
+];
+const EXAMPLE_TEXTS = new Set(EXAMPLES.flatMap(e => [e.title, ...e.items.map(i => i.text)]));
+export const isExample = (t) => EXAMPLE_TEXTS.has(String(t || '').trim());
+
 export function fmtDate(ms) {
   const d = new Date(ms);
   return Number.isNaN(+d) || !ms ? '' : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;

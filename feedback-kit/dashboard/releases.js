@@ -9,7 +9,7 @@
  * 公告要等網站部署上線才發：先發的話，使用者照著公告找，畫面上還沒有那個東西。
  * 所以發布要按兩下，第二下問的就是「上線了嗎」。
  */
-import { RELEASE_KINDS, LIMITS, buildRelease, missingToPublish, parseItems, fmtDate } from '../src/release-format.js';
+import { RELEASE_KINDS, LIMITS, EXAMPLES, isExample, buildRelease, missingToPublish, parseItems, fmtDate } from '../src/release-format.js';
 import { releaseView, releaseStyles } from '../src/release-notes.js';
 
 function h(tag, attrs = {}, ...kids) {
@@ -25,21 +25,9 @@ function h(tag, attrs = {}, ...kids) {
   return n;
 }
 
-/** 一按就填進去的範例。改過才能發布，見 exampleLeft()。 */
-export const EXAMPLES = [
-  { label: '新功能', title: '可以匯出成 Excel 了', items: [
-    { kind: 'new', text: '清單右上角多了「匯出」按鈕' }, { kind: 'new', text: '可以只匯出選起來的幾筆' }] },
-  { label: '變好用', title: '清單更好找了', items: [
-    { kind: 'better', text: '搜尋變快，打字就有結果' }, { kind: 'better', text: '最近看過的排在最前面' }] },
-  { label: '修好問題', title: '存檔的問題修好了', items: [
-    { kind: 'fixed', text: '沒填電話也能存檔' }, { kind: 'fixed', text: '手機上「儲存」不會再被蓋住' }] },
-];
 /** 還沒打字時，預覽裡先放這一則，讓人知道成品長什麼樣子。只是畫出來，不會存。 */
 const GHOST = { title: '清單更好找了', items: [
   { kind: 'new', text: '可以用日期找' }, { kind: 'better', text: '搜尋變快了' }, { kind: 'fixed', text: '沒填電話也能存檔' }] };
-const EXAMPLE_TEXTS = new Set(EXAMPLES.flatMap(e => [e.title, ...e.items.map(i => i.text)]));
-const isExample = (t) => EXAMPLE_TEXTS.has(String(t || '').trim());
-
 export const RELEASE_STYLES = `${releaseStyles()}
 .fd [hidden]{display:none!important}
 .fd button.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}

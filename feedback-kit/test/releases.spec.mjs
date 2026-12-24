@@ -1,9 +1,8 @@
 // 公告的格式：純文字 ↔ items、長度檢查；沒有公告的接法要講清楚。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseItems, buildRelease, missingToPublish } from '../src/release-format.js';
+import { EXAMPLES, parseItems, buildRelease, missingToPublish } from '../src/release-format.js';
 import { createAdapter } from '../src/adapters/index.js';
-import { EXAMPLES } from '../dashboard/releases.js';
 
 test('一行一件事：認得種類、拿掉清單符號、空行跳過', () => {
   assert.deepEqual(parseItems('新增：可以選日期\n\n- 修好: 沒填電話也能存\n2. 改進：顏色\n按鈕變大\n1.5 倍大的字'), [

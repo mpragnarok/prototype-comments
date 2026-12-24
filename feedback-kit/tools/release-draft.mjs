@@ -4,6 +4,7 @@
  *
  *   node feedback-kit/tools/release-draft.mjs \
  *     --firebase-project <gcp 專案> --project <產品 projectId> --id <版本或 commit> --file <json | -> [--dry-run]
+ *   node feedback-kit/tools/release-draft.mjs --firebase-project <gcp 專案> --project <產品 projectId> --last
  *
  * 走 Firestore REST 用的是 IAM 權限，會繞過 Firestore 規則：規則擋的東西這裡要自己擋，
  * 而且整支程式只准寫 release-drafts。流程見 ../docs/releases.md。
@@ -12,9 +13,9 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { RELEASE_KINDS, buildRelease, missingToPublish } from '../src/release-format.js';
+import { RELEASE_KINDS, isExample, buildRelease, missingToPublish } from '../src/release-format.js';
 
-const USAGE = '用法：release-draft.mjs --firebase-project <gcp 專案> --project <產品> --id <代號> --file <json 或 -> [--dry-run]';
+const USAGE = '用法：release-draft.mjs --firebase-project <gcp 專案> --project <產品> --id <代號> --file <json 或 -> [--dry-run]；或只給前兩個參數加 --last';
 
 /** 可以直接給人看的錯誤。其他例外的訊息可能夾著 token 或檔案內容，一律不印。 */
 class Stop extends Error {}
@@ -32,10 +33,14 @@ function readArgs(argv) {
   let values;
   try {
     ({ values } = parseArgs({ args: argv, options: {
-      'firebase-project': string, project: string, id: string, file: string, 'dry-run': { type: 'boolean' } } }));
+      'firebase-project': string, project: string, id: string, file: string,
+      'dry-run': { type: 'boolean' }, last: { type: 'boolean' } } }));
   } catch { stop(`參數看不懂。${USAGE}`); }
-  for (const key of [...Object.keys(NAMES), 'file']) if (!values[key]) stop(`少了 --${key}。${USAGE}`);
-  for (const [key, ok] of Object.entries(NAMES)) if (!ok.test(values[key])) stop(`--${key} 有不能用的字元（例如 /、空白）或太長。`);
+  const saveOnly = ['id', 'file', 'dry-run'];
+  if (values.last && saveOnly.some(k => values[k] !== undefined)) stop(`--last 只能配 --firebase-project 和 --project。${USAGE}`);
+  const needed = values.last ? ['firebase-project', 'project'] : [...Object.keys(NAMES), 'file'];
+  for (const key of needed) if (!values[key]) stop(`少了 --${key}。${USAGE}`);
+  for (const [key, ok] of Object.entries(NAMES)) if (needed.includes(key) && !ok.test(values[key])) stop(`--${key} 有不能用的字元（例如 /、空白）或太長。`);
   return values;
 }
 
@@ -58,24 +63,52 @@ function checkShape(input) {
   });
 }
 
-// 使用者看得到公告，這些不該出現。人名認不出來，靠發布前的人看。順序有意義：email 也長得像網址。
+// 使用者看得到公告，這些不該出現。盡量擋、不保證：人名認不出來，靠發布前的人看。順序有意義：email 也長得像網址。
 const SENSITIVE = [
-  ['email', /[\w.+-]+@[\w-]+(\.[\w-]+)+/],
-  ['網址', /[a-z][a-z0-9+.-]*:\/\/|www\.|localhost|(?<![\w-])[\w-]+(\.[\w-]+)*\.(com|net|org|io|app|tw|dev|tech|ai|co|me|info)(?![\w-])/i],
-  ['手機號碼', /(?<!\d)(\+?886[-\s]?\(?0?\)?|0)9\d{2}[-\s]?\d{3}[-\s]?\d{3}(?!\d)/],
-  ['身分證字號', /(?<![a-z0-9])[a-z][1289]\d{8}(?!\d)/i],
-  ['卡號', /(?<![a-z0-9])[a-z]{2,10}-\d{2,6}(?![a-z0-9])/i],
-  ['PR 編號', /#\d+/],
-  ['commit 代號', /(?<![a-z0-9])(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}(?![a-z0-9])/i],
+  ['email', [/[\w.+-]+@[\w-]+(\.[\w-]+)+/]],
+  ['網址', [
+    /[a-z][a-z0-9+.-]*:\/\/|www\.|localhost/i,
+    /(?<![\w.-])([a-z0-9-]+\.)+[a-z]{2,}\//i,          // 任何「網域/路徑」
+    /(?<![\w.-])([a-z0-9-]+\.){2,}[a-z]{2,}(?![\w-])/i,  // 三段以上的網域
+    /(?<![\w-])[\w-]+\.(com|net|org|io|app|tw|dev|tech|ai|co|me|info|health|ca|ee|ly|be|gl|gg|cc|page|site|xyz)(?![\w-])/i,
+    /(?<![\d.])(\d{1,3}\.){3}\d{1,3}(:\d|\/)/,          // IP 加埠號或路徑；沒有的話分不出是版本號
+  ]],
+  // 前面是「數字＋點或橫線」的不算，免得日期區間 2026.09.12-2026.10.12 被當成電話
+  ['手機號碼', [/(?<!\d[./-]?)((\+|00)?886[\s.()-]*0?|\(?0)[\s.()-]*9([\s.()-]*\d){8}(?!\d)/]],
+  ['身分證字號', [/(?<![a-z0-9])[a-z][\s.-]?[1289]([\s.-]?\d){8}(?!\d)/i]],
+  ['卡號', [
+    /(?<![a-z0-9])psg[\s_-]*\d+/i,                       // 空白或沒分隔只認 PSG，不然 iPhone 15 也會中
+    /(?<![A-Za-z0-9])[A-Z][A-Z0-9]{1,9}[_-]\d+(?![A-Za-z0-9])/,
+    /(?<![a-z0-9])[a-z]{2,10}[_-]\d{2,6}(?![a-z0-9])/i,
+  ]],
+  ['PR 編號', [/#\s*\d+/, /(?<![a-z0-9])(pr|mr)\s*[#!]?\s*\d+/i, /(pull|merge_requests)\/\d+/i]],
+  // 全是數字的短 sha 不擋：分不出來是不是一般數字
+  ['commit 代號', [
+    /(?<![a-z0-9])(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,64}(?![a-z0-9])/i,
+    /-g[0-9a-f]{7,40}(?![a-z0-9])/i,                     // git describe
+  ]],
 ];
+
+/** 長得像卡號、PR 號但不是的。只拿掉這幾樣再比對，旁邊的真卡號照樣抓。 */
+const ALLOWED = /(?<![a-z0-9_-])(covid-19|utf-8|utf-16|iso-27001)(?![a-z0-9_-])|#[0-9a-f]{6}(?![a-z0-9])/gi;
+
+/** 全形轉半形、拿掉零寬字元、各種長橫線當一般橫線，免得換個寫法就溜過去。 */
+const plain = (text) => text.normalize('NFKC').replace(/\p{Cf}/gu, '').replace(/[\p{Pd}\u2212]/gu, '-').replace(ALLOWED, ' ');
 
 function checkSensitive({ title, version, items }) {
   const places = [['標題', title], ['版本號', version], ...items.map((it, i) => [`第 ${i + 1} 件`, it.text])];
   for (const [where, text] of places) {
-    const plain = text.normalize('NFKC');   // 全形的＠、＃、數字也要抓到
-    const hit = SENSITIVE.find(([, pattern]) => pattern.test(plain));
+    const seen = plain(text);
+    const hit = SENSITIVE.find(([, patterns]) => patterns.some(p => p.test(seen)));
     if (hit) stop(`${where}裡有${hit[0]}，這不該給使用者看到，改掉再存。`);
   }
+}
+
+/** 檢視頁不讓範例原文發布，這裡存之前就擋。 */
+function checkExample({ title, items }) {
+  if (isExample(title)) stop('標題還是檢視頁的範例原文，換成這次真的改了什麼。');
+  const at = items.findIndex(it => isExample(it.text));
+  if (at >= 0) stop(`第 ${at + 1} 件還是檢視頁的範例原文，換成這次真的改了什麼。`);
 }
 
 /** 檔案內容 → 要存的公告。格式和長度上限跟檢視頁用同一份。 */
@@ -90,6 +123,7 @@ export function toDraft(raw) {
   const missing = missingToPublish(data);
   if (missing) stop(missing);
   checkSensitive(data);
+  checkExample(data);
   return data;
 }
 
@@ -108,6 +142,11 @@ function readToken(env, getToken) {
   return token;
 }
 
+// 伺服器給的字只印認得的，其他一律「未知」
+const ERROR_CODES = ['CANCELLED', 'INVALID_ARGUMENT', 'DEADLINE_EXCEEDED', 'NOT_FOUND', 'ALREADY_EXISTS', 'PERMISSION_DENIED',
+  'UNAUTHENTICATED', 'RESOURCE_EXHAUSTED', 'FAILED_PRECONDITION', 'ABORTED', 'OUT_OF_RANGE', 'UNIMPLEMENTED', 'INTERNAL',
+  'UNAVAILABLE', 'DATA_LOSS'];
+
 function firestore({ gcp, env, fetch, getToken }) {
   const emulator = env.FIRESTORE_EMULATOR_HOST;
   const base = emulator ? `http://${emulator}/v1` : 'https://firestore.googleapis.com/v1';
@@ -121,7 +160,9 @@ function firestore({ gcp, env, fetch, getToken }) {
         body: body && JSON.stringify(body),
       });
       const json = await res.json().catch(() => null);
-      return { status: res.status, ok: res.ok && isObject(json), code: String(json?.error?.status || '').replace(/[^A-Z_]/g, '') };
+      const reported = (Array.isArray(json) ? json[0] : json)?.error?.status;
+      const code = ERROR_CODES.includes(reported) ? reported : '未知';
+      return { status: res.status, ok: res.ok && !!json && typeof json === 'object', code, json };
     } catch { return stop('連不上 Firestore（網路問題或逾時）。沒辦法確認狀態，先停下。'); }
   };
   return { root, call };
@@ -130,23 +171,45 @@ function firestore({ gcp, env, fetch, getToken }) {
 function explain({ status, code }) {
   if (status === 401) return '登入過期或權杖無效，重新跑 gcloud auth login。';
   if (status === 403) return '這個 Google 帳號沒有權限讀寫這個專案的 Firestore。';
-  return `Firestore 回了看不懂的結果（HTTP ${status} ${code}）。`;
+  return `Firestore 回了看不懂的結果（HTTP ${status}，代碼 ${code}）。`;
 }
 
 /** 有 → true，確定沒有 → false；其他情況（權限、網路、怪回應）一律停下，不能當成沒有。 */
 async function exists(db, path) {
   const res = await db.call(`${db.root}/${path}`);
-  if (res.ok) return true;
+  if (res.ok && !Array.isArray(res.json)) return true;
   if (res.status === 404 && res.code === 'NOT_FOUND') return false;
   return stop(`查詢失敗：${explain(res)}`);
 }
 
 const DRAFT_EXISTS = '同一個代號的草稿已經存在，可能有人改過，不覆蓋。到檢視頁看那一份。';
 
-async function checkTarget(db, product, id) {
+/** 回產品的路徑。先確認產品在，打錯代號才不會變成「沒有公告」。 */
+async function productHome(db, product) {
   const home = `feedback/${product}`;
-  const enc = encodeURIComponent(id);
   if (!await exists(db, home)) stop('找不到這個產品。確認 --project 和 --firebase-project，或先到檢視頁建立產品。');
+  return home;
+}
+
+/** 最近一則已發布的公告；確定沒有回 null。 */
+async function lastRelease(db, product) {
+  const home = await productHome(db, product);
+  const res = await db.call(`${db.root}/${home}:runQuery`, { structuredQuery: {
+    from: [{ collectionId: 'releases' }], orderBy: [{ field: { fieldPath: 'publishedAt' }, direction: 'DESCENDING' }], limit: 1 } });
+  if (!res.ok || !Array.isArray(res.json)) stop(`查詢失敗：${explain(res)}`);
+  const doc = res.json.find(row => row?.document)?.document;
+  // 沒有公告時 Firestore 回只帶 readTime 的一列；別的形狀都不能當成沒有
+  if (!doc && !res.json.some(row => row?.readTime)) stop(`查詢失敗：${explain(res)}`);
+  if (!doc) return null;
+  const { title, version, publishedAt } = doc.fields || {};
+  if (!doc.name || !publishedAt?.timestampValue) stop('最近一則公告的資料不完整，到檢視頁看一下。');
+  return { id: doc.name.split('/').pop(), version: version?.stringValue || '', title: title?.stringValue || '',
+    publishedAt: publishedAt.timestampValue };
+}
+
+async function checkTarget(db, product, id) {
+  const home = await productHome(db, product);
+  const enc = encodeURIComponent(id);
   if (await exists(db, `${home}/releases/${enc}`)) stop('這個代號的公告已經發布過了，要改字請到檢視頁改。');
   if (await exists(db, `${home}/release-drafts/${enc}`)) stop(DRAFT_EXISTS);
 }
@@ -176,11 +239,12 @@ function readInput(file, readStdin) {
   catch { return stop('讀不到 --file 指的內容。'); }
 }
 
-async function run(argv, { env, fetch, getToken, readStdin, log }) {
-  const args = readArgs(argv);
-  const data = toDraft(readInput(args.file, readStdin));
-  if (env.FIRESTORE_EMULATOR_HOST) log('注意：設了 FIRESTORE_EMULATOR_HOST，這次對的是模擬器。');
-  const db = firestore({ gcp: args['firebase-project'], env, fetch, getToken });
+async function showLast(db, product, log) {
+  const last = await lastRelease(db, product);
+  log(last ? JSON.stringify(last, null, 2) : '這個產品還沒有發布過公告。');
+}
+
+async function save(db, args, data, log) {
   await checkTarget(db, args.project, args.id);
   if (args['dry-run']) {
     log(JSON.stringify(data, null, 2));
@@ -188,6 +252,15 @@ async function run(argv, { env, fetch, getToken, readStdin, log }) {
   }
   await createDraft(db, args.project, args.id, data);
   log('草稿存好了，使用者還看不到。請產品管理員到檢視頁「公告」看過再按發布。');
+}
+
+async function run(argv, { env, fetch, getToken, readStdin, log }) {
+  const args = readArgs(argv);
+  const data = args.last ? null : toDraft(readInput(args.file, readStdin));
+  if (env.FIRESTORE_EMULATOR_HOST) log('注意：設了 FIRESTORE_EMULATOR_HOST，這次對的是模擬器。');
+  const db = firestore({ gcp: args['firebase-project'], env, fetch, getToken });
+  if (args.last) return showLast(db, args.project, log);
+  return save(db, args, data, log);
 }
 
 /** 回傳結束代碼。deps 讓測試換掉網路、gcloud 和輸出。 */
