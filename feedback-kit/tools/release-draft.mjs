@@ -70,9 +70,10 @@ function validId(letter, digits) {
   return (sum + Number(digits[8])) % 10 === 0;
 }
 
-/** 字母後面空一格的寫法，跟「B 100000000 筆」長得一樣，靠檢查碼分。 */
-function spacedId(text) {
-  return [...text.matchAll(/(?<![a-z0-9])([a-z])\s([1289]\d{8})(?!\d)/gi)].some(([, letter, digits]) => validId(letter, digits));
+/** 分隔號放在別的位置時，跟「B 100000000 筆」、版本號長得一樣，靠檢查碼分。 */
+function separatedId(text) {
+  return [...text.matchAll(/(?<![a-z0-9])([a-z])[\s.-]*([1289](?:[\s.-]?\d){8})(?!\d)/gi)]
+    .some(([, letter, digits]) => validId(letter, digits.replace(/\D/g, '')));
 }
 
 // 使用者看得到公告，這些不該出現。盡量擋、不保證：人名認不出來，靠發布前的人看。順序有意義：email 也長得像網址。
@@ -87,8 +88,8 @@ const SENSITIVE = [
   ]],
   ['手機號碼', [/(?<!\d)((\+|00)?886[\s.()-]*0?|\(?0)[\s.()-]*9([\s.()-]*\d){8}(?!\d)/]],
   ['身分證字號', [
-    /(?<![a-z0-9])[a-z](-?[1289]\d{8}|-?[1289]\d{2}-\d{3}-\d{3})(?!\d)/i,   // 分隔號只認固定位置
-    { test: spacedId },
+    /(?<![a-z0-9])[a-z](-?[1289]\d{8}|-?[1289]\d{2}-\d{3}-\d{3})(?!\d)/i,   // 連著寫或固定位置的橫線，不看檢查碼
+    { test: separatedId },
   ]],
   ['卡號', [
     /(?<![a-z0-9])psg[\s_-]*\d+/i,                       // 空白或沒分隔只認 PSG，不然 iPhone 15 也會中
