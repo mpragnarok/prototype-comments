@@ -55,7 +55,8 @@ AI 看這次改了什麼，寫成公告存成**草稿**。指令沒有發布的�
 存之前會**盡量擋、不保證**擋住這些，發布前仍要人看：email、台灣手機號、身分證字號、卡號、PR／MR 號、
 網址、commit 代號。檢視頁的範例原文也會擋。
 已知擋不到的：**人名、公司名、病歷內容**；全是數字的短 commit 代號；`PSG` 以外用空白或沒分隔的卡號（`ABC 123`）。
-AI 不能寫這些。`COVID-19`、`UTF-8`、`UTF-16`、`ISO-27001`、`#000000` 這類色碼可以寫。
+AI 不能寫這些。`COVID-19`、`UTF-8`、`UTF-16`、`ISO-27001`、`GPT-4`、`SHA-256`、`ICD-10`、`A1C-7`、`Q4-2026`、
+`#000000` 這類色碼可以寫。
 
 ### 權限
 
@@ -72,7 +73,7 @@ AI 不能寫這些。`COVID-19`、`UTF-8`、`UTF-16`、`ISO-27001`、`#000000` �
 ## 上版公告草稿
 部署成功後，寫一份給使用者看的公告草稿：
 1. 先找起點：
-   node <prototype-comments 的路徑>/feedback-kit/tools/release-draft.mjs \\
+   node <prototype-comments 的路徑>/feedback-kit/tools/release-draft.mjs \
      --firebase-project <gcp 專案> --project <產品代號> --last
    看印出的代號到這次部署之間的 commit 和 diff。代號不是看得出的版本或 commit（隨機字串），
    就用版本和發布時間推；推不出來問使用者。查詢失敗就停下回報，不要當成沒發布過。
@@ -80,9 +81,9 @@ AI 不能寫這些。`COVID-19`、`UTF-8`、`UTF-16`、`ISO-27001`、`#000000` �
 3. 不寫人名、客戶名、病人資料、卡號、PR 號、網址、commit 代號。不要直接貼 commit 或 PR 標題。
 4. JSON：{ "title", "version", "items": [{ "kind": "new"|"better"|"fixed", "text" }] }，
    標題 80 字內、版本 40 字內、最多 20 件、每件 200 字內。
-5. 先加 --dry-run 跑一次，通過再拿掉：
+5. 先照下面跑一次試跑，通過再拿掉 --dry-run：
    node <prototype-comments 的路徑>/feedback-kit/tools/release-draft.mjs \
-     --firebase-project <gcp 專案> --project <產品代號> --id <版本號> --file - [--dry-run]
+     --firebase-project <gcp 專案> --project <產品代號> --id <版本號> --file - --dry-run
 6. 指令停下來就照它說的回報，不要換 --id 繞過，也不要用其他方式寫資料庫。
 7. 不要發布。告訴使用者：草稿在檢視頁「公告」，看過再按發布。
 ```

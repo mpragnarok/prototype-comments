@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { main, toDraft } from '../tools/release-draft.mjs';
+import { main, toDraft, readArgs } from '../tools/release-draft.mjs';
 import { firebaseAdapter } from '../src/adapters/firebase.js';
 import { EXAMPLES } from '../src/release-format.js';
 
@@ -134,6 +134,15 @@ test('查詢失敗不能當成「不存在」', async () => {
   }
 });
 
+test('寫入回了看不出有存到的內容，不能說存好了', async () => {
+  const bodies = [[], [{ error: { status: 'INTERNAL' } }], {}, { writeResults: [] }, [{ writeResults: [{}] }], null];
+  for (const body of bodies) {
+    const store = fakeStore({ override: (_path, init) => (init.method === 'POST' ? reply(200, body) : null) });
+    const { output } = await stopped({ store }, /沒有確認存成功/);
+    assert.doesNotMatch(output, /草稿存好了/);
+  }
+});
+
 test('寫入那一刻才被別人建了，或寫入失敗，都回非 0', async () => {
   const onPost = (status, code) => fakeStore({ override: (_path, init) => (init.method === 'POST' ? reply(status, { error: { status: code } }) : null) });
   await stopped({ store: onPost(409, 'ALREADY_EXISTS') }, /可能有人改過/);
@@ -182,6 +191,10 @@ const MORE = {
   'commit 代號': ['v1.2.0-3-g3f508db', 'v1.2.0-3-gdeadbee', 'a1'.repeat(32)],
 };
 
+MORE.手機號碼.push('02-12345678/0912345678', '12/0912345678', '1.0912345678', '客服1.0912-345-678', '2026-12-24-0912345678',
+  '2026.09.12 0912345678');
+MORE.身分證字號.push('A-123456789', 'A123-456-789', 'a123456789', 'A 223456781');
+
 for (const [kind, texts] of Object.entries(MORE)) {
   test(`換個寫法的${kind}一樣擋`, () => {
     for (const text of texts) {
@@ -208,13 +221,19 @@ test('標題和版本號也檢查', async () => {
 test('一般的句子不會被誤擋', () => {
   const texts = ['2026.12.24 起可以匯出', '最多可以選 1000000 筆', '支援 iPhone 15', '速度快了 1.5 倍', '清單裡的 facebook 圖示換了',
     '版本 1.2.3 上線', '版本 1.2.3.4 上線', '2026.09.12-2026.10.12 開放登記', '可以記錄 COVID-19 疫苗', '匯出改用 UTF-8 和 UTF-16', '通過 ISO-27001 稽核',
-    '背景改成 #000000', '主色換成 #2B2D7C'];
-  const input = { title: '版本 2.0', version: '2026.12.24', items: texts.map(text => ({ kind: 'better', text })) };
-  assert.equal(toDraft(JSON.stringify(input)).items.length, texts.length);
+    '背景改成 #000000', '主色換成 #2B2D7C', '可以選 GPT-4 模型', '新增 Q4-2026 報表', '多了 A1C-7 欄位', '診斷碼改用 ICD-10',
+    '改用 SHA-256 簽章', '升到 v1.2.beta', '下載 report.2026.xlsx', '版本 v2026.12.24.1', '版本 v1.20261224', 'B 100000000 筆都查得到',
+    '09.12-2026.10.12 開放登記', '2026/9/12-2026/10/12 開放登記'];
+  for (const text of texts) {
+    const input = { title: '版本 2.0', version: '2026.12.24', items: [{ kind: 'better', text }] };
+    assert.doesNotThrow(() => toDraft(JSON.stringify(input)), text);
+  }
 });
 
 test('例外的字旁邊有真卡號，照樣擋', () => {
-  for (const text of ['UTF-8 匯出 PSG-1234', 'COVID-19-PSG-1234', '#000000 和 #123', 'ISO-27001 PR 12', 'XUTF-8']) {
+  const mixed = ['UTF-8 匯出 PSG-1234', 'COVID-19-PSG-1234', '#000000 和 #123', 'ISO-27001 PR 12', 'XUTF-8', 'GPT-4 做的 PSG-1234',
+    'Q4-2026 的 ABC-12', 'A1C-7 修好 PSG 12', 'ICD-10 與 P2-1234', 'SHA-256 見 3f508db', 'Q4-2026-PSG-1', '2026.12.24 修好 PSG-5'];
+  for (const text of mixed) {
     assert.throws(() => toDraft(JSON.stringify({ title: '修好了', items: [{ kind: 'fixed', text }] })), /第 1 件裡有/, text);
   }
 });
@@ -227,6 +246,25 @@ test('檢視頁的範例原文，存之前就擋', async () => {
       await stopped({ input: { ...GOOD, items: [GOOD.items[0], item] } }, /第 2 件還是.*範例/);
     }
   }
+});
+
+test('文件裡每一條指令照貼都能跑：續行正確、參數收得進去', () => {
+  const doc = readFileSync(new URL('../docs/releases.md', import.meta.url), 'utf8');
+  const lines = doc.split('\n').map(line => line.trim());
+  const commands = lines.flatMap((line, at) => {
+    if (!line.startsWith('node ')) return [];
+    let command = line;
+    for (let next = at + 1; command.endsWith('\\'); next++) command = command.slice(0, -1) + lines[next];
+    return [command];
+  });
+  assert.equal(commands.length, doc.match(/release-draft\.mjs/g).length, '每個提到指令檔的地方都要抽得到');
+  for (const command of commands) {
+    const [, script, ...args] = command.replace(/<[^>]+>/g, 'x').split(/\s+/);
+    assert.match(script, /release-draft\.mjs$/, command);
+    assert.doesNotMatch(command, /\\/, `多出來的反斜線：${command}`);
+    assert.doesNotThrow(() => readArgs(args), command);
+  }
+  assert.ok(lines.every((line, at) => !line.startsWith('--') || lines[at - 1].endsWith('\\')), '參數行前面少了續行符號');
 });
 
 test('文件裡的範例 JSON 真的存得進去', () => {
@@ -309,6 +347,9 @@ test('--last：查不到不能講成沒有', async () => {
     [() => reply(200, []), /查詢失敗/],
     [() => reply(200, {}), /查詢失敗/],
     [() => reply(200, [{ error: { status: 'INTERNAL' } }]), /查詢失敗/],
+    [() => reply(200, [{ readTime: 'x' }, { error: { status: 'INTERNAL' } }]), /查詢失敗/],
+    [() => reply(200, [{ document: RELEASE }, { error: { status: 'INTERNAL' } }]), /查詢失敗/],
+    [() => reply(200, [{ readTime: 'x' }, null]), /查詢失敗/],
     [() => new Response('<html></html>', { status: 200 }), /查詢失敗/],
     [() => reply(200, [{ document: { name: RELEASE.name, fields: {} } }]), /資料不完整/],
   ];
@@ -363,7 +404,7 @@ test('直接執行指令：從 stdin 讀、存成功回 0，再跑一次因為�
     req.on('end', () => {
       if (req.method === 'POST') docs.add(`/v1/${JSON.parse(body).writes[0].update.name}`);
       const found = req.method === 'POST' || docs.has(req.url);
-      res.writeHead(found ? 200 : 404).end(JSON.stringify(found ? {} : { error: { status: 'NOT_FOUND' } }));
+      res.writeHead(found ? 200 : 404).end(JSON.stringify(found ? { writeResults: [{}] } : { error: { status: 'NOT_FOUND' } }));
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

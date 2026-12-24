@@ -28,7 +28,7 @@ const NAMES = {
   id: /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/,
 };
 
-function readArgs(argv) {
+export function readArgs(argv) {
   const string = { type: 'string' };
   let values;
   try {
@@ -63,19 +63,33 @@ function checkShape(input) {
   });
 }
 
+/** 身分證的檢查碼。 */
+function validId(letter, digits) {
+  const code = 'ABCDEFGHJKLMNPQRSTUVXYWZIO'.indexOf(letter.toUpperCase()) + 10;
+  const sum = [...digits.slice(0, 8)].reduce((total, d, i) => total + d * (8 - i), Math.floor(code / 10) + (code % 10) * 9);
+  return (sum + Number(digits[8])) % 10 === 0;
+}
+
+/** 字母後面空一格的寫法，跟「B 100000000 筆」長得一樣，靠檢查碼分。 */
+function spacedId(text) {
+  return [...text.matchAll(/(?<![a-z0-9])([a-z])\s([1289]\d{8})(?!\d)/gi)].some(([, letter, digits]) => validId(letter, digits));
+}
+
 // 使用者看得到公告，這些不該出現。盡量擋、不保證：人名認不出來，靠發布前的人看。順序有意義：email 也長得像網址。
 const SENSITIVE = [
   ['email', [/[\w.+-]+@[\w-]+(\.[\w-]+)+/]],
   ['網址', [
     /[a-z][a-z0-9+.-]*:\/\/|www\.|localhost/i,
     /(?<![\w.-])([a-z0-9-]+\.)+[a-z]{2,}\//i,          // 任何「網域/路徑」
-    /(?<![\w.-])([a-z0-9-]+\.){2,}[a-z]{2,}(?![\w-])/i,  // 三段以上的網域
+    /(?<![\w.-])([a-z0-9-]+\.)+[a-z0-9-]*[a-z][a-z0-9-]*\.[a-z]{2,}(?![\w-])/i,  // 三段以上；中間那段全是數字的是版本或檔名
     /(?<![\w-])[\w-]+\.(com|net|org|io|app|tw|dev|tech|ai|co|me|info|health|ca|ee|ly|be|gl|gg|cc|page|site|xyz)(?![\w-])/i,
     /(?<![\d.])(\d{1,3}\.){3}\d{1,3}(:\d|\/)/,          // IP 加埠號或路徑；沒有的話分不出是版本號
   ]],
-  // 前面是「數字＋點或橫線」的不算，免得日期區間 2026.09.12-2026.10.12 被當成電話
-  ['手機號碼', [/(?<!\d[./-]?)((\+|00)?886[\s.()-]*0?|\(?0)[\s.()-]*9([\s.()-]*\d){8}(?!\d)/]],
-  ['身分證字號', [/(?<![a-z0-9])[a-z][\s.-]?[1289]([\s.-]?\d){8}(?!\d)/i]],
+  ['手機號碼', [/(?<!\d)((\+|00)?886[\s.()-]*0?|\(?0)[\s.()-]*9([\s.()-]*\d){8}(?!\d)/]],
+  ['身分證字號', [
+    /(?<![a-z0-9])[a-z](-?[1289]\d{8}|-?[1289]\d{2}-\d{3}-\d{3})(?!\d)/i,   // 分隔號只認固定位置
+    { test: spacedId },
+  ]],
   ['卡號', [
     /(?<![a-z0-9])psg[\s_-]*\d+/i,                       // 空白或沒分隔只認 PSG，不然 iPhone 15 也會中
     /(?<![A-Za-z0-9])[A-Z][A-Z0-9]{1,9}[_-]\d+(?![A-Za-z0-9])/,
@@ -90,10 +104,13 @@ const SENSITIVE = [
 ];
 
 /** 長得像卡號、PR 號但不是的。只拿掉這幾樣再比對，旁邊的真卡號照樣抓。 */
-const ALLOWED = /(?<![a-z0-9_-])(covid-19|utf-8|utf-16|iso-27001)(?![a-z0-9_-])|#[0-9a-f]{6}(?![a-z0-9])/gi;
+const ALLOWED = /(?<![a-z0-9_-])(covid-19|utf-8|utf-16|iso-27001|gpt-4|sha-256|icd-10|a1c-7|q[1-4]-20\d\d)(?![a-z0-9_-])|#[0-9a-f]{6}(?![a-z0-9])/gi;
+
+/** 完整的日期先拿掉，2026.09.12-2026.10.12 才不會被看成手機號碼。 */
+const DATE = /(?<!\d)20\d\d([./-])(0?[1-9]|1[0-2])\1(0?[1-9]|[12]\d|3[01])(?!\d)/g;
 
 /** 全形轉半形、拿掉零寬字元、各種長橫線當一般橫線，免得換個寫法就溜過去。 */
-const plain = (text) => text.normalize('NFKC').replace(/\p{Cf}/gu, '').replace(/[\p{Pd}\u2212]/gu, '-').replace(ALLOWED, ' ');
+const plain = (text) => text.normalize('NFKC').replace(/\p{Cf}/gu, '').replace(/[\p{Pd}\u2212]/gu, '-').replace(ALLOWED, ' ').replace(DATE, ' ');
 
 function checkSensitive({ title, version, items }) {
   const places = [['標題', title], ['版本號', version], ...items.map((it, i) => [`第 ${i + 1} 件`, it.text])];
@@ -196,10 +213,10 @@ async function lastRelease(db, product) {
   const home = await productHome(db, product);
   const res = await db.call(`${db.root}/${home}:runQuery`, { structuredQuery: {
     from: [{ collectionId: 'releases' }], orderBy: [{ field: { fieldPath: 'publishedAt' }, direction: 'DESCENDING' }], limit: 1 } });
-  if (!res.ok || !Array.isArray(res.json)) stop(`查詢失敗：${explain(res)}`);
-  const doc = res.json.find(row => row?.document)?.document;
+  if (!res.ok || !Array.isArray(res.json) || res.json.some(row => !row || row.error)) stop(`查詢失敗：${explain(res)}`);
+  const doc = res.json.find(row => row.document)?.document;
   // 沒有公告時 Firestore 回只帶 readTime 的一列；別的形狀都不能當成沒有
-  if (!doc && !res.json.some(row => row?.readTime)) stop(`查詢失敗：${explain(res)}`);
+  if (!doc && !res.json.some(row => row.readTime)) stop(`查詢失敗：${explain(res)}`);
   if (!doc) return null;
   const { title, version, publishedAt } = doc.fields || {};
   if (!doc.name || !publishedAt?.timestampValue) stop('最近一則公告的資料不完整，到檢視頁看一下。');
@@ -227,7 +244,7 @@ async function createDraft(db, product, id, { v, title, version, items }) {
     updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
     currentDocument: { exists: false },
   }] });
-  if (res.ok) return;
+  if (res.ok && res.json.writeResults?.length) return;
   if (res.code === 'ALREADY_EXISTS') stop(DRAFT_EXISTS);
   stop(`草稿沒有確認存成功：${explain(res)}到檢視頁看一下再決定要不要重跑。`);
 }
