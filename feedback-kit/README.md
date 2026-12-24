@@ -62,17 +62,52 @@
 
 錨點：重要的區塊加 `data-fb-id="語意名稱"`，改版之後回饋還對得回原位（跟 user-feedback-markup 同一套）。
 
+### 按鈕放哪裡
+
+預設是右下角的浮動按鈕。會擋到網頁自己的按鈕時，三種改法：
+
+```js
+// 換個角落、離邊遠一點（例如讓開網頁底部的工具列）
+initFeedbackKit({ ..., position: 'bottom-left', offset: { x: 16, y: 88 } });
+
+// 收在側邊：平常只露出一小截標籤，滑鼠移過去或手機點一下才拉出來，再點一下開始回饋
+initFeedbackKit({ ..., launcher: 'tab', position: 'right' });
+
+// 不放按鈕，從網頁自己的選單或側欄打開
+const kit = initFeedbackKit({ ..., launcher: 'none' });
+document.querySelector('#menu-feedback').addEventListener('click', () => kit.open());
+```
+
+`position` 可以是 `bottom-right`（預設）、`bottom-left`、`top-right`、`top-left`，或 `right`、`left`（那一側的正中間）。
+`offset` 是離邊幾 px，數字或 `{ x, y }`。「收到了」的提示會跟著往上讓開下方的按鈕。
+
+### 網頁本身已經用 Firebase 登入
+
+把網頁自己的 Firebase app 和打包好的 SDK 交給掛件，回饋就用同一個登入身分寫入，
+規則可以只放行網頁的使用者，不必在專案裡開匿名登入：
+
+```js
+import { getApp } from 'firebase/app';
+const sdk = { ...(await import('firebase/app')), ...(await import('firebase/auth')), ...(await import('firebase/firestore')) };
+initFeedbackKit({ ..., store: { type: 'firebase', app: getApp(), sdk } });
+```
+
+這時掛件不會在網頁的 app 上做匿名登入；使用者還沒登入就不送出，面板上會請他先登入。
+`items` 的寫入規則照樣要求 `authorUid == request.auth.uid`，可以再加上網頁自己的白名單判斷。
+
 ### 參數
 
 | 參數 | 說明 |
 |---|---|
 | `projectId` | 必填，一個產品一個，英數、`-`、`_` |
-| `store` | `{type:'firebase', config}`／`{type:'supabase', url, anonKey}`／`{type:'http', url, headers}`／`{type:'local'}`（只給示範）／自己的接法物件 |
+| `store` | `{type:'firebase', config}` 或 `{type:'firebase', app, sdk}`（沿用網頁的登入）／`{type:'supabase', url, anonKey}`／`{type:'http', url, headers}`／`{type:'local'}`（只給示範）／自己的接法物件 |
 | `mask` | 額外要遮的 selector（只能加，拿不掉預設的） |
 | `page` | 歸屬頁面，字串或函式，預設 `location.pathname`（存之前一樣會把 id 換成 `:id`） |
 | `appVersion`、`meta` | 哪一版、其他短資訊（只收字串／數字／布林，最多 12 個） |
 | `label`、`accent` | 按鈕文字（預設「回饋」）、主色 |
+| `position`、`offset`、`launcher` | 按鈕位置、離邊距離、`button`／`tab`／`none`，見上面「按鈕放哪裡」 |
 | `screenshot`、`trail`、`network`、`errors` | 傳 `false` 關掉那一項 |
+| `screenshotLib` | 截圖套件，預設從 jsdelivr 載 modern-screenshot 4.7.0；可傳網址，或網頁自己打包的模組（`await import('modern-screenshot')`），CSP 就不必開 jsdelivr |
 | `ignoreHosts` | 不記哪些主機的連線（資料庫自己的連線已自動排除） |
 | `onSent(item)` | 送出成功後呼叫 |
 
@@ -126,9 +161,10 @@ Redirect URLs，然後到檢視頁建產品。
 ```bash
 npm run test:feedbackkit
 #  capture.spec.mjs     網址遮蔽、UA 解析
-#  adapters.spec.mjs    自己的 API（跑範例伺服器）、Supabase 請求格式、規則檔同步
+#  adapters.spec.mjs    自己的 API（跑範例伺服器）、Supabase 請求格式、規則檔同步、沿用網頁的 Firebase 登入
 #  flow.jsdom.mjs       點選 → 送出整條流程，送出內容不得含病人資料
 #  privacy.jsdom.mjs    錯誤訊息、console 物件、元素 id／data-* 不得帶出病人資料
+#  placement.jsdom.mjs  按鈕位置、側邊小標籤（手機第一下拉出來）、不放按鈕改由網頁呼叫 open()
 #  dashboard.jsdom.mjs  列表、篩選、改狀態、回饋裡的 HTML 只當字
 #  app.jsdom.mjs        檢視頁：設定 → 登入 → 建產品 → 加管理員
 ```

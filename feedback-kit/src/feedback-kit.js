@@ -90,7 +90,10 @@ export function initFeedbackKit(opts = {}) {
   patchHistory();
   trail?.start(); network?.start(); errors?.start();
 
-  const ui = mountUI({ label: opts.label || '回饋', accent: opts.accent });
+  const ui = mountUI({
+    label: opts.label || '回饋', accent: opts.accent,
+    placement: { position: opts.position, offset: opts.offset, launcher: opts.launcher },
+  });
   const NAME_KEY = `fbk-name:${opts.projectId}`;
   const savedName = () => { try { return localStorage.getItem(NAME_KEY) || ''; } catch { return ''; } };
   const rememberName = (v) => { try { localStorage.setItem(NAME_KEY, v); } catch { /* 私密模式 */ } };
@@ -148,7 +151,23 @@ export function initFeedbackKit(opts = {}) {
     state.shotJob = null;
   }
 
-  ui.fab.addEventListener('click', () => setPicking(true));
+  // 側邊小標籤：滑鼠移過去、鍵盤選到就會拉出來，點一下直接開始。
+  // 手機沒有「移過去」，第一下先拉出來讓人看清楚是什麼，第二下才開始；放著 4 秒自己收回去。
+  let lastPointer = '';
+  let tabTimer = null;
+  ui.fab.addEventListener('pointerdown', (e) => { lastPointer = e.pointerType || ''; });
+  ui.fab.addEventListener('click', () => {
+    const tucked = ui.placement.launcher === 'tab' && !ui.fab.hasAttribute('data-open');
+    if (tucked && lastPointer === 'touch') {
+      ui.fab.setAttribute('data-open', '');
+      clearTimeout(tabTimer);
+      tabTimer = setTimeout(() => ui.fab.removeAttribute('data-open'), 4000);
+      return;
+    }
+    clearTimeout(tabTimer);
+    ui.fab.removeAttribute('data-open');
+    setPicking(true);
+  });
   ui.cancelPick.addEventListener('click', () => setPicking(false));
   ui.noTarget.addEventListener('click', () => openFor(null, 0, 0));
   ui.shield.addEventListener('pointermove', (e) => ui.placeHover(pickTarget(ui.shield, e.clientX, e.clientY)));
@@ -209,8 +228,10 @@ export function initFeedbackKit(opts = {}) {
       ui.toast('收到了，謝謝你的回饋');
       opts.onSent?.(item);
     } catch (error) {
-      console.warn('[feedback-kit] 送出失敗', error);
-      ui.err.textContent = '沒有送出去，網路或伺服器出了點問題。內容還在，再按一次送出試試。';
+      console.warn('[feedback-kit] 送出失敗', error?.code || error?.name || 'error');
+      ui.err.textContent = error?.code === 'not-signed-in'
+        ? '要先登入這個系統才能送出回饋。內容還在，登入後再按一次送出。'
+        : '沒有送出去，網路或伺服器出了點問題。內容還在，再按一次送出試試。';
       ui.err.hidden = false;
       ui.send.disabled = false;
     } finally {
@@ -225,6 +246,7 @@ export function initFeedbackKit(opts = {}) {
       trail?.stop(); network?.stop(); errors?.stop();
       document.removeEventListener('keydown', onKey);
       document.body.classList.remove('fbk-picking');
+      clearTimeout(tabTimer);
       ui.destroy();
     },
     _debug: { trail, network, errors, store },

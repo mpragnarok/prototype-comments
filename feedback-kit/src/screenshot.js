@@ -21,8 +21,13 @@ const QUALITY_STEPS = [0.72, 0.55, 0.4];
 const MAX_WIDTH = 1280;             // 存檔的寬度上限（px），手機截圖本來就比這窄
 
 let libPromise = null;
-function loadLib(url) {
-  libPromise = libPromise || import(/* @vite-ignore */ url);
+/**
+ * lib 可以是網址（預設從 jsdelivr 載），也可以是網頁自己打包好的 modern-screenshot 模組
+ * （有 domToCanvas 的物件）。網頁的 CSP 不想多開一個 CDN 時用後者。
+ */
+function loadLib(lib) {
+  if (lib && typeof lib === 'object' && typeof lib.domToCanvas === 'function') return Promise.resolve(lib);
+  libPromise = libPromise || import(/* @vite-ignore */ lib);
   return libPromise;
 }
 

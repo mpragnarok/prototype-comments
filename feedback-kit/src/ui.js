@@ -13,12 +13,21 @@ const Z = 2147482000;
 export function stylesFor(accent = '#2b2d7c') {
   return `
 [${OWN_ATTR}],[${OWN_ATTR}] *{box-sizing:border-box}
-.fbk-fab{position:fixed;right:14px;bottom:14px;z-index:${Z + 900};min-height:44px;padding:0 18px;border:0;border-radius:22px;
+.fbk-fab{position:fixed;z-index:${Z + 900};min-height:44px;padding:0 18px;border:0;border-radius:22px;
   background:${accent};color:#fff;font:600 14px/1 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif;
   box-shadow:0 2px 10px rgba(20,22,60,.22);cursor:pointer;opacity:.92}
 .fbk-fab:hover{opacity:1}
 .fbk-fab:focus-visible,.fbk-btn:focus-visible,.fbk-chip:focus-visible{outline:3px solid ${accent}55;outline-offset:2px}
-body.fbk-picking .fbk-fab{display:none}
+body.fbk-picking .fbk-fab,body.fbk-picking .fbk-tab{display:none}
+.fbk-tab{position:fixed;z-index:${Z + 900};writing-mode:vertical-rl;min-width:30px;padding:12px 7px;border:0;
+  background:${accent};color:#fff;font:600 13px/1 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif;letter-spacing:2px;
+  box-shadow:0 2px 10px rgba(20,22,60,.18);cursor:pointer;opacity:.8;transform:translate(var(--fbk-tx,0),var(--fbk-ty,0))}
+.fbk-tab[data-side=right]{border-radius:10px 0 0 10px;--fbk-tx:45%}
+.fbk-tab[data-side=left]{border-radius:0 10px 10px 0;--fbk-tx:-45%}
+.fbk-tab[data-open],.fbk-tab:focus-visible{--fbk-tx:0;opacity:1}
+@media (hover:hover){.fbk-tab:hover{--fbk-tx:0;opacity:1}}
+.fbk-tab:focus-visible{outline:3px solid ${accent}55;outline-offset:2px}
+@media (prefers-reduced-motion:no-preference){.fbk-tab{transition:transform .18s,opacity .18s}}
 .fbk-shield{position:fixed;inset:0;z-index:${Z};cursor:crosshair;display:none}
 body.fbk-picking .fbk-shield{display:block}
 .fbk-hover{position:fixed;z-index:${Z + 1};pointer-events:none;border:2px solid ${accent};border-radius:4px;
@@ -60,7 +69,7 @@ body.fbk-picking .fbk-bar{display:flex}
 .fbk-note ul{margin:6px 0 0;padding-left:18px}
 .fbk-err{margin:10px 0 0;padding:8px 10px;border-radius:8px;background:#fbeaea;color:#a12d2d;font-size:13.5px}
 .fbk-row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
-.fbk-toast{position:fixed;left:50%;bottom:72px;transform:translateX(-50%);z-index:${Z + 4};padding:10px 16px;border-radius:20px;
+.fbk-toast{position:fixed;left:50%;bottom:var(--fbk-toast-bottom,72px);transform:translateX(-50%);z-index:${Z + 4};padding:10px 16px;border-radius:20px;
   background:#1d1f3d;color:#fff;font:500 14px/1.4 system-ui,-apple-system,"PingFang TC",sans-serif;max-width:calc(100vw - 32px)}
 @media (prefers-reduced-motion:no-preference){.fbk-hover{transition:all .06s}}
 `;
@@ -84,9 +93,47 @@ export const KINDS = [
   { id: 'other', label: '其他想法' },
 ];
 
-export function mountUI({ label, accent }) {
+export const POSITIONS = ['bottom-right', 'bottom-left', 'top-right', 'top-left', 'right', 'left'];
+export const LAUNCHERS = ['button', 'tab', 'none'];
+
+/**
+ * 回饋按鈕放哪裡。
+ *   position：bottom-right（預設）、bottom-left、top-right、top-left，或 right／left（那一側的正中間）
+ *   offset：離邊多少 px，數字或 { x, y }，預設 14
+ *   launcher：button（浮動按鈕，預設）、tab（收在側邊的小標籤，按了才拉出來）、
+ *             none（不放按鈕，由網頁自己的按鈕或選單呼叫 kit.open()）
+ * 給錯的值退回預設，不讓整個掛件掛掉。
+ */
+export function resolvePlacement({ position, offset, launcher } = {}) {
+  const pos = POSITIONS.includes(position) ? position : 'bottom-right';
+  const kind = LAUNCHERS.includes(launcher) ? launcher : 'button';
+  if (position != null && pos !== position) console.warn(`[feedback-kit] position 只能是 ${POSITIONS.join('、')}，先用 bottom-right`);
+  if (launcher != null && kind !== launcher) console.warn(`[feedback-kit] launcher 只能是 ${LAUNCHERS.join('、')}，先用 button`);
+  const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.min(Number(v), 400) : d);
+  const x = num(typeof offset === 'object' && offset ? offset.x : offset, kind === 'tab' ? 0 : 14);
+  const y = num(typeof offset === 'object' && offset ? offset.y : offset, 14);
+  const side = pos.endsWith('left') ? 'left' : 'right';
+  const vert = pos.startsWith('top') ? 'top' : pos.startsWith('bottom') ? 'bottom' : 'middle';
+  const css = { top: 'auto', bottom: 'auto', left: 'auto', right: 'auto' };
+  css[side] = `${kind === 'tab' ? 0 : x}px`;
+  if (vert === 'middle') css.top = '50%';
+  else css[vert] = `${y}px`;
+  // 提示訊息在畫面下方正中間；按鈕在下方時往上讓開，不然手機上會疊在一起
+  const toastBottom = kind === 'button' && vert === 'bottom' ? y + 58 : 24;
+  return { position: pos, launcher: kind, side, vert, css, toastBottom };
+}
+
+export function mountUI({ label, accent, placement: placementOpts }) {
+  const placement = resolvePlacement(placementOpts);
   const style = el('style', { text: stylesFor(accent) });
-  const fab = el('button', { class: 'fbk-fab', type: 'button', text: label, 'aria-label': '給這個系統回饋' });
+  const fab = el('button', {
+    class: placement.launcher === 'tab' ? 'fbk-tab' : 'fbk-fab', type: 'button', text: label, 'aria-label': '給這個系統回饋',
+    ...(placement.launcher === 'tab' ? { 'data-side': placement.side } : {}),
+  });
+  Object.assign(fab.style, placement.css);
+  if (placement.vert === 'middle') fab.style.setProperty('--fbk-ty', '-50%');
+  if (placement.launcher === 'button' && placement.vert === 'middle') fab.style.transform = 'translateY(-50%)';
+  if (placement.launcher === 'none') fab.hidden = true;
   const shield = el('div', { class: 'fbk-shield' });
   const hover = el('div', { class: 'fbk-hover' });
   const noTarget = el('button', { class: 'fbk-btn', type: 'button', text: '不指定位置' });
@@ -126,6 +173,7 @@ export function mountUI({ label, accent }) {
   const sheet = el('div', { class: 'fbk-sheet' }, card);
 
   document.head.append(style);
+  document.documentElement.style.setProperty('--fbk-toast-bottom', `${placement.toastBottom}px`);
   document.body.append(shield, hover, bar, sheet, fab);
 
   let toastTimer = null;
@@ -181,8 +229,12 @@ export function mountUI({ label, accent }) {
   ta.addEventListener('input', () => { send.disabled = !ta.value.trim(); });
 
   return {
-    fab, shield, hover, bar, noTarget, cancelPick, sheet, ta, name, shotToggle, send, cancel, err,
+    fab, placement, shield, hover, bar, noTarget, cancelPick, sheet, ta, name, shotToggle, send, cancel, err,
     toast, placeHover, selectedKind, setShot, openSheet, closeSheet,
-    destroy() { for (const n of [style, fab, shield, hover, bar, sheet]) n.remove(); document.querySelector('.fbk-toast')?.remove(); },
+    destroy() {
+      for (const n of [style, fab, shield, hover, bar, sheet]) n.remove();
+      document.querySelector('.fbk-toast')?.remove();
+      document.documentElement.style.removeProperty('--fbk-toast-bottom');
+    },
   };
 }
