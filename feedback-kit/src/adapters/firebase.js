@@ -96,12 +96,15 @@ export function firebaseAdapter({ config, firebaseConfig, projectId, _firebase }
       const u = auth.currentUser;
       const email = (u.email || '').toLowerCase();
       // 第一個建產品的人成為這個 Firebase 的回饋擁有者（見 backends/firestore.feedback.rules）
+      // 只存 uid；別人讀不到這份文件，讀不到就代表擁有者是別人
       const ownerRef = fb.doc(db, 'feedback-meta', 'owner');
-      const owner = await fb.getDoc(ownerRef);
-      if (!owner.exists()) await fb.setDoc(ownerRef, { uid: u.uid, email });
-      else if (owner.data().uid !== u.uid) {
-        throw Object.assign(new Error('這個 Firebase 專案的回饋已經由另一個帳號管理，只有那個帳號能建新產品。'), { code: 'not-owner' });
-      }
+      const notOwner = () => Object.assign(
+        new Error('這個 Firebase 專案的回饋已經由另一個帳號管理，只有那個帳號能建新產品。'), { code: 'not-owner' });
+      let owner;
+      try { owner = await fb.getDoc(ownerRef); }
+      catch (error) { if (error?.code === 'permission-denied') throw notOwner(); throw error; }
+      if (!owner.exists()) await fb.setDoc(ownerRef, { uid: u.uid });
+      else if (owner.data().uid !== u.uid) throw notOwner();
       await fb.setDoc(fb.doc(db, 'feedback', projectId), {
         ownerUid: u.uid, admins: [email], createdAt: fb.serverTimestamp(),
       });

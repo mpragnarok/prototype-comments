@@ -22,6 +22,8 @@
  */
 
 /** 使用端在會被標記的區塊上掛這個屬性，值用語意名稱（`q-brand`），NEVER 用序號。 */
+import { isSafeToken } from './capture.js';
+
 export const FB_ID_ATTR = 'data-fb-id';
 
 /** 文字錨點存多長。夠長到能認出是哪一段，短到不會把整張卡的內容都抄一份。 */
@@ -41,20 +43,24 @@ function norm(text) {
  * 兩者都要驗「這一頁只有一個」：HTML 不強制 id 唯一，重複的 id 會讓標記靜靜錨到
  * 第一個同名的元素，也就是別人身上。
  */
-export function anchorFor(el) {
+export function anchorFor(el, { maskedValues = [] } = {}) {
   const doc = el && el.ownerDocument;
+  // 錨點值會跟著回饋存上雲端：夾著病歷號、姓名的（data-fb-id="card-25-018"）不用，往上一層找
+  const ok = (v) => isSafeToken(v, maskedValues);
   if (!el || !el.closest || !doc) return { anchorId: null, anchorAttr: null };
   const unique = (sel) => {
     try { return doc.querySelectorAll(sel).length === 1; } catch { return false; }
   };
-  const tagged = el.closest(`[${FB_ID_ATTR}]`);
-  const fbId = tagged && tagged.getAttribute(FB_ID_ATTR);
-  if (fbId && unique(`[${FB_ID_ATTR}="${cssEscape(fbId)}"]`)) {
-    return { anchorId: fbId, anchorAttr: FB_ID_ATTR };
+  for (let tagged = el.closest(`[${FB_ID_ATTR}]`); tagged; tagged = tagged.parentElement?.closest(`[${FB_ID_ATTR}]`)) {
+    const fbId = tagged.getAttribute(FB_ID_ATTR);
+    if (fbId && ok(fbId) && unique(`[${FB_ID_ATTR}="${cssEscape(fbId)}"]`)) {
+      return { anchorId: fbId, anchorAttr: FB_ID_ATTR };
+    }
   }
-  const withId = el.closest('[id]');
-  const id = withId && withId.getAttribute('id');
-  if (id && unique(`#${cssEscape(id)}`)) return { anchorId: id, anchorAttr: 'id' };
+  for (let withId = el.closest('[id]'); withId; withId = withId.parentElement?.closest('[id]')) {
+    const id = withId.getAttribute('id');
+    if (id && ok(id) && unique(`#${cssEscape(id)}`)) return { anchorId: id, anchorAttr: 'id' };
+  }
   return { anchorId: null, anchorAttr: null };
 }
 

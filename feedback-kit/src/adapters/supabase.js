@@ -92,9 +92,10 @@ export function supabaseAdapter({ url, anonKey, projectId, table = 'feedback_ite
       const { data } = await sb.auth.getUser();
       const email = (data.user?.email || '').toLowerCase();
       // 第一個建產品的人成為擁有者（見 backends/supabase.sql 的 feedback_owner）
-      const owners = check(await sb.from('feedback_owner').select('email').eq('id', 1));
-      if (!owners.length) check(await sb.from('feedback_owner').insert({ id: 1, email }));
-      else if (owners[0].email !== email) {
+      // 擁有者的 email 只有本人讀得到；用 feedback_owner_status() 問「沒人／是你／是別人」
+      const status = check(await sb.rpc('feedback_owner_status'));
+      if (status === 'none') check(await sb.from('feedback_owner').insert({ id: 1, email }));
+      else if (status !== 'you') {
         throw Object.assign(new Error('這個 Supabase 的回饋已經由另一個帳號管理，只有那個帳號能建新產品。'), { code: 'not-owner' });
       }
       check(await sb.from('feedback_projects').insert({ project_id: projectId, owner_email: email, admins: [email] }));

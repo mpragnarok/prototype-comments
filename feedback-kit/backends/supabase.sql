@@ -60,6 +60,16 @@ create or replace function feedback_is_owner() returns boolean
   language sql stable security definer set search_path = public
   as $$ select exists (select 1 from feedback_owner where email = feedback_jwt_email()) $$;
 
+-- 檢視頁建產品前問「擁有者是誰」：只回 none／you／other，不回 email。
+create or replace function feedback_owner_status() returns text
+  language sql stable security definer set search_path = public
+  as $$ select case
+    when not exists (select 1 from feedback_owner) then 'none'
+    when exists (select 1 from feedback_owner where email = feedback_jwt_email()) then 'you'
+    else 'other' end $$;
+revoke execute on function feedback_owner_status() from public, anon;
+grant execute on function feedback_owner_status() to authenticated;
+
 create or replace function feedback_touch() returns trigger language plpgsql as $$
 begin new.updated_at = now(); return new; end $$;
 drop trigger if exists feedback_items_touch on feedback_items;
@@ -70,7 +80,8 @@ alter table feedback_projects enable row level security;
 alter table feedback_items enable row level security;
 
 drop policy if exists "read owner" on feedback_owner;
-create policy "read owner" on feedback_owner for select to authenticated using (true);
+-- 只有擁有者本人讀得到自己那一列：任何人都能用 email 連結登入，不能讓所有登入者都看到擁有者的 email
+create policy "read owner" on feedback_owner for select to authenticated using (email = feedback_jwt_email());
 drop policy if exists "claim owner" on feedback_owner;
 create policy "claim owner" on feedback_owner for insert to authenticated
   with check (id = 1 and email = feedback_jwt_email());

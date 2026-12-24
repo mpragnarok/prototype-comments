@@ -54,6 +54,62 @@ export function safeText(el, maskSel, limit = 300) {
 }
 
 /**
+ * 頁面上遮蔽區裡現在有哪些字（輸入框的值、[data-fb-mask] 的內容）。
+ *
+ * 錯誤訊息、點擊軌跡這些「不是從遮蔽區取來的字」，也可能夾著同一個姓名或病歷號——
+ * 例如 `throw new Error('找不到病人 林雨晴')`。拿這份清單去比對，出現就換掉。
+ */
+export function collectMaskedValues(maskSel, doc = typeof document !== 'undefined' ? document : null) {
+  const out = new Set();
+  if (!doc || !maskSel) return [];
+  let nodes = [];
+  try { nodes = doc.querySelectorAll(maskSel); } catch { return []; }
+  for (const el of nodes) {
+    if (el.closest && el.closest(`[${OWN_ATTR}]`)) continue;
+    const raw = ('value' in el && typeof el.value === 'string' && el.tagName !== 'BUTTON') ? el.value : el.textContent;
+    const text = norm(raw);
+    if (text.length >= 2) out.add(text.slice(0, 200));
+    for (const part of text.split(/[\s,，、/|]+/)) if (part.length >= 2) out.add(part.slice(0, 200));
+    if (out.size > 500) break;
+  }
+  // 長的先換，免得「林雨晴」先被「雨晴」換掉一半
+  return [...out].sort((a, b) => b.length - a.length);
+}
+
+/**
+ * 不是從畫面上遮蔽過的字（錯誤訊息、元素 id、data-* 值）在送出前都過這一關：
+ *   - 頁面遮蔽區裡出現過的字 → 「［已遮蔽］」
+ *   - email、uuid、長 id、四個字元以上的數字串（病歷號 25-018、電話、生日 2012/03/14）→ :id
+ * 三位數以內的數字留著，HTTP 狀態碼、行號才看得到。
+ */
+const DIGIT_RUN_RE_ONE = /\d[\d\-/.:]{2,}\d|\d{4,}/;
+const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+// 不用 lookbehind：iOS Safari 16.4 以前不支援，整支掛件會在解析時就壞掉
+const LONG_ID_RE = /(^|[^A-Za-z0-9_-])([A-Za-z0-9_-]{16,})/g;
+const DIGIT_RUN_RE = /\d[\d\-/.:]{2,}\d|\d{4,}/g;
+
+export function scrubText(text, maskedValues = []) {
+  let s = String(text == null ? '' : text);
+  for (const v of maskedValues) if (v && s.includes(v)) s = s.split(v).join(MASKED_TEXT);
+  return s
+    .replace(EMAIL_RE, ':id')
+    .replace(UUID_RE, ':id')
+    .replace(LONG_ID_RE, (m, pre, tok) => (/\d/.test(tok) && /[A-Za-z]/.test(tok) ? `${pre}:id` : m))
+    // 版本號、時間（1.2.3、12:30）多半無害，但病歷號和日期長得一樣，分不出來就一起換掉
+    .replace(DIGIT_RUN_RE, ':id');
+}
+
+/** 這個 id／data-* 值能不能原樣送出去：沒有非 ASCII 字、沒有像 id 的數字串、不含遮蔽區的字。 */
+export function isSafeToken(value, maskedValues = []) {
+  const v = String(value || '');
+  if (!v) return false;
+  if (/[^\x00-\x7f]/.test(v)) return false;
+  if (scrubText(v, maskedValues) !== v) return false;
+  return true;
+}
+
+/**
  * 路徑裡「看起來像某一筆資料的 id」的段落 → :id。
  *
  * 判準刻意寬：寧可把 /reports/2024 也換掉，也不要漏掉一個病歷號。
@@ -68,6 +124,7 @@ export function isIdSegment(seg) {
   if (/^[0-9a-f]{12,}$/i.test(s) && /\d/.test(s)) return true;                    // mongo / hex id
   if (/^[A-Za-z0-9_-]{16,}$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s)) return true;   // firestore 自動 id
   if (/[@\s]/.test(s)) return true;                                               // email、姓名
+  if (DIGIT_RUN_RE_ONE.test(s)) return true;                                     // row-25-018、p0912345678
   if (/[^\x00-\x7f]/.test(s)) return true;                                        // 中文段落多半是姓名
   return false;
 }
@@ -194,12 +251,13 @@ export function ring(limit) {
 const INTERACTIVE = 'a,button,input,select,textarea,label,summary,[role="button"],[role="tab"],[role="link"],[role="menuitem"],[data-fb-id],[data-testid]';
 
 /** 一個元素的短名字：給人看的，不是給程式還原用的。 */
-export function shortName(el) {
+export function shortName(el, maskedValues = []) {
   if (!el || !el.tagName) return '';
   const tag = el.tagName.toLowerCase();
   const attr = el.getAttribute('data-fb-id') || el.getAttribute('data-testid');
-  if (attr) return `${tag}[${attr}]`;
-  if (el.id && !isIdSegment(el.id)) return `${tag}#${el.id}`;
+  // 值裡夾著病歷號或姓名（row-25-018）就不用——寧可只記標籤名
+  if (attr && isSafeToken(attr, maskedValues)) return `${tag}[${attr}]`;
+  if (el.id && isSafeToken(el.id, maskedValues)) return `${tag}#${el.id}`;
   const role = el.getAttribute('role');
   return role ? `${tag}[role=${role}]` : tag;
 }
@@ -213,13 +271,14 @@ export function createTrail({ limit = 30, maskSel, page = () => location.pathnam
     const raw = e.target instanceof Element ? e.target : null;
     if (!raw || ownDom(raw)) return;
     const el = raw.closest(INTERACTIVE) || raw;
-    buf.push({ t: Date.now(), type: 'click', target: shortName(el), text: safeText(el, maskSel, 40) });
+    const masked = collectMaskedValues(maskSel);
+    buf.push({ t: Date.now(), type: 'click', target: shortName(el, masked), text: scrubText(safeText(el, maskSel, 40), masked) });
   };
   // 只記「有人改過這一格」，值永遠不記——輸入框就是病人資料最多的地方。
   const onChange = (e) => {
     const el = e.target instanceof Element ? e.target : null;
     if (!el || ownDom(el)) return;
-    buf.push({ t: Date.now(), type: 'input', target: shortName(el), text: '（有輸入，內容不記錄）' });
+    buf.push({ t: Date.now(), type: 'input', target: shortName(el, collectMaskedValues(maskSel)), text: '（有輸入，內容不記錄）' });
   };
   const onNav = () => {
     const path = normalizePath(page());
@@ -330,21 +389,37 @@ export function createNetworkLog({ limit = 50, ignoreHosts = DEFAULT_IGNORE_HOST
 
 // ─── 錯誤 ────────────────────────────────────────────────────────────────
 
-function stringify(x) {
-  if (x instanceof Error) return `${x.name}: ${x.message}`;
+/**
+ * console.error 的參數、Promise 的 reason 常常是整包資料（病人物件、API 回應）。
+ * 物件只留「是什麼形狀」，不留值：{name, recordNo} 看得出是哪一種資料，卻看不到是誰。
+ */
+function describe(x) {
+  if (x instanceof Error || (x && typeof x === 'object' && 'message' in x && 'name' in x)) {
+    return `${x.name || 'Error'}: ${x.message}`;
+  }
   if (typeof x === 'string') return x;
-  try { return JSON.stringify(x); } catch { return String(x); }
+  if (x == null || typeof x === 'number' || typeof x === 'boolean') return String(x);
+  if (Array.isArray(x)) return `[Array(${x.length})]`;
+  if (typeof x === 'object') {
+    let keys = [];
+    try { keys = Object.keys(x).slice(0, 8).filter(k => isSafeToken(k)); } catch { /* proxy 之類 */ }
+    return keys.length ? `{${keys.join(', ')}}` : '[Object]';
+  }
+  return `[${typeof x}]`;
 }
 
-export function createErrorLog({ limit = 20 } = {}) {
+export function createErrorLog({ limit = 20, maskSel = DEFAULT_MASK } = {}) {
   const buf = ring(limit);
   let origConsoleError = null;
+  // 記下來的當下就遮：等到送出時，畫面上可能已經換成別的病人了
   const push = (type, message, where = '') => buf.push({
-    t: Date.now(), type, message: String(message || '').slice(0, 300), where: where.slice(0, 200),
+    t: Date.now(), type,
+    message: scrubText(String(message || ''), collectMaskedValues(maskSel)).slice(0, 300),
+    where: where.slice(0, 200),
   });
-  const onError = (e) => push('error', e.message || stringify(e.error),
+  const onError = (e) => push('error', e.message || describe(e.error),
     e.filename ? `${redactUrl(e.filename)}:${e.lineno || 0}` : '');
-  const onRejection = (e) => push('rejection', stringify(e.reason));
+  const onRejection = (e) => push('rejection', describe(e.reason));
   return {
     start() {
       addEventListener('error', onError);
@@ -353,7 +428,7 @@ export function createErrorLog({ limit = 20 } = {}) {
         origConsoleError = console.error;
         console.error = function (...args) {
           // 本掛件自己的錯誤不記進使用者的回饋裡
-          if (!String(args[0] || '').startsWith('[feedback-kit]')) push('console', args.map(stringify).join(' '));
+          if (!String(args[0] || '').startsWith('[feedback-kit]')) push('console', args.map(describe).join(' '));
           return origConsoleError.apply(this, args);
         };
       }
