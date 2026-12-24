@@ -93,6 +93,25 @@
 Supabase 一樣：執行 `backends/supabase.sql`、在 Authentication → URL Configuration 把檢視頁網址加進
 Redirect URLs，然後到檢視頁建產品。
 
+## 部署檢視頁（Cloudflare Pages）
+
+檢視頁是靜態檔案，放在獨立的網域，大家共用一個；用的人不必在自己的網站加頁面。
+
+1. Cloudflare → Workers & Pages → 建立 → Pages → 連到這個 GitHub repo。
+2. 正式分支 `main`，建置指令留空，輸出目錄 `feedback-kit`。
+3. Custom domains 加上檢視頁的網址（例如 `feedback.example.com`）。打開網址會直接轉到 `/dashboard/`（`_redirects`）。
+4. 同一個網址也能當掛件的 CDN：`https://feedback.example.com/src/feedback-kit.js`（`_headers` 已開 CORS）。
+
+**用的人要把檢視頁的網址加進自己後端的白名單**，否則登入或連線會被擋：
+
+| 接法 | 要加在哪 |
+|---|---|
+| Firebase | Authentication → Settings → Authorized domains |
+| Supabase | Authentication → URL Configuration → Redirect URLs（填完整網址，例如 `https://feedback.example.com/dashboard/`） |
+| 自己的 API | CORS 允許檢視頁的網域，並允許 `Authorization` 標頭 |
+
+`_redirects` 與 `_headers` 只給 Cloudflare Pages 用；Netlify 只讀 repo 根目錄的那兩份，不受影響。
+
 ## 權限（Firebase 與 Supabase 相同）
 
 | 誰 | 能做什麼 |
