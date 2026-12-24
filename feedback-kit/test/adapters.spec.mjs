@@ -97,3 +97,36 @@ test('擁有者的 email 不會被別人讀到（2026-12-24 掃描找到的漏�
   const adapter = readFileSync(here('../src/adapters/firebase.js'), 'utf8');
   assert.ok(adapter.includes('setDoc(ownerRef, { uid: u.uid })'), 'Firebase 接法寫入擁有者時只寫 uid');
 });
+
+test('Firebase 用網頁自己的 app：沿用網頁的登入身分，絕不在網頁的 app 上匿名登入', async () => {
+  const calls = [];
+  const hostApp = { name: '[DEFAULT]' };
+  const auth = { currentUser: null };
+  const sdk = {
+    getFirestore: (app) => { calls.push(['getFirestore', app]); return { db: true }; },
+    getAuth: (app) => { calls.push(['getAuth', app]); return auth; },
+    signInAnonymously: async () => { calls.push(['signInAnonymously']); return { user: { uid: 'anon' } }; },
+    collection: (...p) => p.slice(1).join('/'),
+    doc: (...p) => p.slice(1).join('/'),
+    addDoc: async (path, data) => { calls.push(['addDoc', path, data]); return { id: 'i1' }; },
+    setDoc: async (path, data) => { calls.push(['setDoc', path, data]); },
+    serverTimestamp: () => 'ts',
+    initializeApp: () => { calls.push(['initializeApp']); return {}; },
+    getApps: () => [],
+  };
+  const { firebaseAdapter } = await import('../src/adapters/firebase.js');
+  assert.throws(() => firebaseAdapter({ projectId: 'p', app: hostApp }), /sdk/);
+  const store = firebaseAdapter({ projectId: 'p', app: hostApp, sdk });
+
+  await assert.rejects(store.add({ body: 'x' }, null), (e) => e.code === 'not-signed-in');
+  assert.ok(!calls.some(c => c[0] === 'signInAnonymously'), '網頁沒登入時不送出，也不匿名登入');
+  assert.ok(!calls.some(c => c[0] === 'initializeApp'), '不另外建一個 Firebase app');
+  assert.equal(calls.find(c => c[0] === 'getAuth')[1], hostApp);
+
+  auth.currentUser = { uid: 'u-google' };
+  assert.equal(await store.add({ body: 'x' }, { dataUrl: 'data:', w: 1, h: 1 }), 'i1');
+  const added = calls.find(c => c[0] === 'addDoc');
+  assert.equal(added[1], 'feedback/p/items');
+  assert.equal(added[2].authorUid, 'u-google');
+  assert.equal(calls.find(c => c[0] === 'setDoc')[2].authorUid, 'u-google');
+});

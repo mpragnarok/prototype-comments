@@ -7,6 +7,10 @@
  *   feedback/{projectId}/shots/{id}      那則的截圖
  *
  * 掛件：匿名登入，只能新增，而且產品要先在檢視頁建立過。
+ *       網頁本身已經用 Firebase 登入時，可以改傳 app（網頁自己那個 Firebase app）和 sdk
+ *       （網頁打包的 firebase/app、firebase/auth、firebase/firestore），回饋就用那個登入身分寫入，
+ *       規則可以只放行網頁自己的使用者，不必開匿名登入。這時絕不會在網頁的 app 上做匿名登入，
+ *       沒登入就不送出（code: not-signed-in）。
  * 檢視頁：Google 登入，只有那個產品的管理員讀得到。
  *
  * 用誰的 Firebase 由 config 決定，程式裡不寫死任何一個專案。
@@ -27,18 +31,25 @@ function appFor(fb, config, name) {
   return fb.getApps().find(a => a.name === name) || fb.initializeApp(config, name);
 }
 
-export function firebaseAdapter({ config, firebaseConfig, projectId, _firebase }) {
+export function firebaseAdapter({ config, firebaseConfig, projectId, _firebase, sdk, app: hostApp }) {
   const cfg = config || firebaseConfig;
-  if (!cfg && !_firebase) throw new Error('feedback-kit: firebase 需要 config（Firebase 專案設定）');
+  const givenSdk = sdk || _firebase;
+  if (hostApp && !givenSdk) throw new Error('feedback-kit: 傳了 app 就要一起傳 sdk（網頁自己打包的 firebase 模組）');
+  if (!cfg && !givenSdk) throw new Error('feedback-kit: firebase 需要 config（Firebase 專案設定）');
   if (!projectId) throw new Error('feedback-kit: 需要 projectId');
   let ctx = null;
   const boot = (appName) => {
     ctx = ctx || (async () => {
-      const fb = _firebase || await loadFirebase();
-      const app = appFor(fb, cfg, `${appName}:${cfg?.projectId || 'x'}:${projectId}`);
+      const fb = givenSdk || await loadFirebase();
+      const app = hostApp || appFor(fb, cfg, `${appName}:${cfg?.projectId || 'x'}:${projectId}`);
       return { fb, db: fb.getFirestore(app), auth: fb.getAuth(app) };
     })().catch((e) => { ctx = null; throw e; });
     return ctx;
+  };
+  const signedIn = async (fb, auth) => {
+    if (auth.currentUser) return auth.currentUser;
+    if (hostApp) throw Object.assign(new Error('feedback-kit: 網頁還沒登入，回饋不送出'), { code: 'not-signed-in' });
+    return (await fb.signInAnonymously(auth)).user;
   };
   const itemRef = (fb, db, id) => fb.doc(db, 'feedback', projectId, 'items', id);
 
@@ -49,7 +60,7 @@ export function firebaseAdapter({ config, firebaseConfig, projectId, _firebase }
     // ─── 掛件 ───
     async add(item, shot) {
       const { fb, db, auth } = await boot('feedback-kit');
-      const user = auth.currentUser || (await fb.signInAnonymously(auth)).user;
+      const user = await signedIn(fb, auth);
       const ref = await fb.addDoc(fb.collection(db, 'feedback', projectId, 'items'), {
         ...item, hasShot: !!shot, authorUid: user.uid, createdAt: fb.serverTimestamp(),
       });
