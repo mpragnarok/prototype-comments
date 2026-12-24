@@ -113,6 +113,23 @@ initFeedbackKit({ ..., store: { type: 'firebase', app: getApp(), sdk } });
 
 回傳 `{ open(), openWithoutTarget(), destroy() }`。
 
+## 上版公告
+
+讓使用者看到「這次更新了什麼」。跟回饋掛件用同一個資料庫和檢視頁，但各自獨立，可以只掛其中一個。
+有沒看過的公告時，選單裡的「更新」旁邊亮一個小圓點，不會自己跳出來。目前只支援 Firebase。
+
+```js
+import { initReleaseNotes } from 'https://prototype-comments.netlify.app/feedback-kit/src/release-notes.js';
+
+initReleaseNotes({
+  projectId: 'my-app',
+  store: { type: 'firebase', app, sdk },   // 跟回饋掛件一樣
+  trigger: '#menu-updates',                // 你選單裡的「更新」
+});
+```
+
+寫公告在檢視頁的「公告」。怎麼寫、權限、參數、限制見 [docs/releases.md](docs/releases.md)，示範頁 `demo/releases.html`。
+
 ## 第一次設定（Firebase）
 
 1. 建一個 Firebase 專案（或用現有的），Authentication 開 **Anonymous** 和 **Google**，
@@ -167,6 +184,9 @@ npm run test:feedbackkit
 #  placement.jsdom.mjs  按鈕位置、側邊小標籤（手機第一下拉出來）、不放按鈕改由網頁呼叫 open()
 #  dashboard.jsdom.mjs  列表、篩選、改狀態、回饋裡的 HTML 只當字
 #  app.jsdom.mjs        檢視頁：設定 → 登入 → 建產品 → 加管理員
+#  releases.spec.mjs    公告：文字格式、長度檢查
+npm run test:e2e:releases
+#  上版公告整條流程，真的瀏覽器
 ```
 
 截圖要在真的瀏覽器裡才拍得出來，jsdom 只測得到「拍不到時照常送出」與遮蔽邏輯。

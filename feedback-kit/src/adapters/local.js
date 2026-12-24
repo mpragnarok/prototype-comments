@@ -7,6 +7,12 @@ export function localAdapter({ projectId }) {
   const write = (rows) => {
     try { localStorage.setItem(key, JSON.stringify(rows)); return true; } catch { return false; }
   };
+  const relKey = `fbk-demo-releases:${projectId}`;
+  const readRel = () => {
+    const empty = { drafts: [], published: [], seen: 0 };
+    try { return { ...empty, ...JSON.parse(localStorage.getItem(relKey) || '{}') }; } catch { return empty; }
+  };
+  const writeRel = (v) => localStorage.setItem(relKey, JSON.stringify(v));
   return {
     type: 'local',
     projectId,
@@ -35,6 +41,33 @@ export function localAdapter({ projectId }) {
       const row = rows.find(r => r.id === id);
       if (row) { Object.assign(row, patch); write(rows); }
     },
-    clear() { try { localStorage.removeItem(key); } catch { /* 無 */ } },
+    clear() { try { localStorage.removeItem(key); localStorage.removeItem(relKey); } catch { /* 無 */ } },
+
+    // ─── 上版公告（示範用，行為跟 firebase.js 一樣）───
+    async publishedReleases() { return readRel().published.slice(0, 20); },
+    async lastSeen() { return readRel().seen; },
+    async markSeen(at) { writeRel({ ...readRel(), seen: at }); },
+    async listReleases() { const { drafts, published } = readRel(); return { drafts, published }; },
+    async saveDraft(id, data) {
+      const s = readRel();
+      const rid = id || `rel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      writeRel({ ...s, drafts: [{ id: rid, ...data, publishedAt: 0, updatedAt: Date.now() }, ...s.drafts.filter(r => r.id !== rid)] });
+      return rid;
+    },
+    async deleteDraft(id) { const s = readRel(); writeRel({ ...s, drafts: s.drafts.filter(r => r.id !== id) }); },
+    async publishRelease(id, data) {
+      const s = readRel();
+      writeRel({ ...s, drafts: s.drafts.filter(r => r.id !== id),
+        published: [{ id, ...data, publishedAt: Date.now(), updatedAt: Date.now() }, ...s.published] });
+    },
+    async updateRelease(id, data) {
+      const s = readRel();
+      writeRel({ ...s, published: s.published.map(r => (r.id === id ? { ...r, ...data, updatedAt: Date.now() } : r)) });
+    },
+    async unpublishRelease(id, data) {
+      const s = readRel();
+      writeRel({ ...s, published: s.published.filter(r => r.id !== id),
+        drafts: [{ id, ...data, publishedAt: 0, updatedAt: Date.now() }, ...s.drafts] });
+    },
   };
 }

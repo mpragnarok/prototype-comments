@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>上版公告示範</title>
+<style>
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:#1d1f3d;font:16px/1.55 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif}
+nav{display:flex;gap:4px;align-items:center;padding:10px 16px;border-bottom:1px solid #e4e4ec}
+nav strong{margin-right:auto;font-size:15px}
+nav button,nav a{min-height:40px;display:inline-flex;align-items:center;padding:0 14px;border:0;border-radius:20px;background:none;color:inherit;font:inherit;font-size:14px;text-decoration:none;cursor:pointer}
+main{max-width:720px;margin:0 auto;padding:24px 16px}
+textarea{width:100%;min-height:120px;font:inherit;padding:10px;border:1px solid #d4d4df;border-radius:10px}
+body.write #product{display:none}
+body:not(.write) #desk{display:none}
+</style>
+</head>
+<body>
+<nav>
+  <strong>上版公告示範</strong>
+  <a href="#" id="nav-product">產品頁</a>
+  <a href="#write" id="nav-write">寫公告</a>
+  <button type="button" id="menu-updates">更新</button>
+</nav>
+<section id="product"><main>
+  <h1>產品頁</h1>
+  <p>這是示範，公告只存在這個瀏覽器裡。先到「寫公告」發布一則，再回來看右上角「更新」旁邊的小圓點。</p>
+  <label for="memo">填到一半的表單（公告不會自己跳出來蓋住它）</label>
+  <textarea id="memo"></textarea>
+</main></section>
+<section id="desk"></section>
+<script type="module">
+  import { initReleaseNotes } from '../src/release-notes.js';
+  import { localAdapter } from '../src/adapters/local.js';
+  import { STYLES } from '../dashboard/view.js';
+  import { RELEASE_STYLES, renderReleases } from '../dashboard/releases.js';
+
+  document.head.append(Object.assign(document.createElement('style'), { textContent: STYLES + RELEASE_STYLES }));
+  const notes = initReleaseNotes({ projectId: 'demo', store: { type: 'local' }, trigger: '#menu-updates' });
+  let started = false;
+  function route() {
+    const write = location.hash === '#write';
+    document.body.classList.toggle('write', write);
+    if (write && !started) { started = true; renderReleases(document.getElementById('desk'), localAdapter({ projectId: 'demo' }), { subtitle: '示範資料，只在這個瀏覽器' }); }
+    if (!write) notes.refresh();
+  }
+  addEventListener('hashchange', route);
+  route();
+</script>
+</body>
+</html>

@@ -44,6 +44,11 @@ jobs:
         run: npm run test:feedbackkit
         timeout-minutes: 3
 
+      # 上版公告：草稿不能漏給使用者、看過要熄燈、不能自己跳出來蓋住表單。要真的瀏覽器（<dialog>、::after）。
+      - name: e2e (feedback-kit 上版公告)
+        run: npm run test:e2e:releases
+        timeout-minutes: 3
+
       - name: e2e (element markup — CDN 直出檔案)
         run: npm run test:e2e:markup
         timeout-minutes: 5

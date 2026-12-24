@@ -6,6 +6,7 @@
  * 網址可以帶 ?project=產品代號 預先填好產品。
  */
 import { STYLES, renderDashboard } from './view.js';
+import { RELEASE_STYLES, renderReleases } from './releases.js';
 import { createAdapter } from '../src/adapters/index.js';
 
 const SETTINGS_KEY = 'fbk-dashboard:settings';
@@ -66,7 +67,7 @@ export function readSetup({ projectId, type, firebaseText, sbUrl, sbKey, apiUrl 
 }
 
 export function boot(app, { adapterFactory = createAdapter, storage = globalThis.localStorage, search = location.search } = {}) {
-  document.head.append(Object.assign(document.createElement('style'), { textContent: STYLES }));
+  document.head.append(Object.assign(document.createElement('style'), { textContent: STYLES + RELEASE_STYLES }));
   const loadSettings = () => { try { return JSON.parse(storage.getItem(SETTINGS_KEY) || 'null'); } catch { return null; } };
   const saveSettings = (s) => { try { storage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* 私密模式：這次有效就好 */ } };
 
@@ -208,8 +209,24 @@ export function boot(app, { adapterFactory = createAdapter, storage = globalThis
         if (adapter.signInMode === 'token') signInScreen(adapter, settings);
       } }) : null);
     const root = h('div');
-    app.replaceChildren(top, ...(panel ? [panel] : []), root);
-    renderDashboard(root, adapter, { title: '回饋', subtitle: `${settings.projectId} · ${typeLabel(settings.type)}` });
+    const subtitle = `${settings.projectId} · ${typeLabel(settings.type)}`;
+    // 公告切過去才載入，之後只是藏起來：寫到一半切回來，字還在
+    const releases = adapter.listReleases ? h('div', { hidden: true }) : null;
+    if (releases) {
+      let started = false;
+      const show = (which) => {
+        root.hidden = which !== 'feedback';
+        releases.hidden = which !== 'releases';
+        for (const b of views.children) b.setAttribute('aria-pressed', String(b.dataset.view === which));
+        if (which === 'releases' && !started) { started = true; renderReleases(releases, adapter, { subtitle }); }
+      };
+      const views = h('div', { class: 'views', role: 'group', 'aria-label': '要看哪一種' },
+        ...[['feedback', '回饋'], ['releases', '公告']].map(([v, label]) =>
+          h('button', { type: 'button', 'data-view': v, text: label, 'aria-pressed': String(v === 'feedback'), onclick: () => show(v) })));
+      top.prepend(views);
+    }
+    app.replaceChildren(top, ...(panel ? [panel] : []), root, ...(releases ? [releases] : []));
+    renderDashboard(root, adapter, { title: '回饋', subtitle });
   }
 
   async function connect(settings) {

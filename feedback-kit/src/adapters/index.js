@@ -13,6 +13,10 @@
  *   shot(id) → { img } | null
  *   update(id, { status?, note? })
  *
+ * 上版公告另外一組（目前 firebase 與 local 有）：使用者 publishedReleases() / lastSeen() / markSeen(ms)，
+ * 檢視頁 listReleases() / saveDraft / deleteDraft / publishRelease / updateRelease / unpublishRelease。
+ * 沒有這一組的接法，檢視頁不顯示「公告」。說明見 ../../docs/releases.md。
+ *
  * 資料格式見 ../../docs/schema.md。要接其他資料庫：照這個形狀自己寫一個物件，
  * 直接傳進 initFeedbackKit({ store: yourAdapter })。
  */
@@ -27,7 +31,7 @@ export const ADAPTER_TYPES = ['firebase', 'supabase', 'http', 'local'];
 
 export function createAdapter(spec, projectId) {
   const s = spec || {};
-  if (typeof s.add === 'function') return s;          // 自己寫的接法
+  if (typeof s.add === 'function' || typeof s.publishedReleases === 'function') return s;          // 自己寫的接法
   const args = { ...s, projectId: s.projectId || projectId };
   switch (s.type) {
     case 'firebase':
