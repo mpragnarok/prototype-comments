@@ -17,6 +17,62 @@
 
 內容不要直接貼 PR 標題：使用者看不懂，也可能帶到客戶或病人的資料。
 
+## 讓 AI 寫草稿
+
+AI 看這次改了什麼，寫成公告存成**草稿**。指令沒有發布的功能，發布還是人在檢視頁按。
+
+1. 部署成功。還沒上線不要寫。
+2. AI 看上次公告到這次部署之間的改動。
+3. 只留使用者感覺得到的。重構、測試、相依套件這類純內部改動不寫；整批都是內部改動就不寫公告。
+4. 寫成 JSON：
+
+   ```json
+   { "title": "清單更好找了", "version": "2026.12.24",
+     "items": [{ "kind": "new", "text": "可以用日期找" }, { "kind": "fixed", "text": "沒填電話也能存檔" }] }
+   ```
+
+5. 先試跑。會做所有檢查、查產品和代號，但不寫任何東西：
+
+   ```bash
+   node feedback-kit/tools/release-draft.mjs --firebase-project <gcp 專案> --project <產品代號> \
+     --id <版本或 commit> --file release.json --dry-run
+   ```
+
+6. 拿掉 `--dry-run` 存成草稿（`--file -` 從 stdin 讀）。
+7. 產品管理員到檢視頁「公告」看過、改字、按「發布」。
+
+`--id` 用穩定的代號（版本號或 commit），同一版重跑不會多出一份。
+同代號已經有草稿或已經發布，指令會停下，不覆蓋。查詢失敗（權限、網路）也會停下。
+
+存之前會擋掉 email、台灣手機號、身分證字號、卡號（像 `ABC-1234`）、`#123`、網址、commit 代號。
+**人名、公司名、病歷內容擋不住**，AI 不能寫，發布前的人也要看。
+
+### 權限
+
+執行的人要先 `gcloud auth login`（或給 `GOOGLE_ACCESS_TOKEN`），那個 Google 帳號要能寫該專案的 Firestore，
+例如有 `roles/datastore.user`。
+這種寫法走 IAM，**不經過 Firestore 規則**，不受檢視頁的管理員名單限制。
+拿得到這個權限的人（和 AI）本來就能直接改資料庫，指令只寫草稿是指令自己守的，不是權限擋的。
+
+### 貼進產品的 CLAUDE.md 或發版 skill
+
+把 `<…>` 換成這個產品的值：
+
+```markdown
+## 上版公告草稿
+部署成功後，寫一份給使用者看的公告草稿：
+1. 看上次公告到這次部署之間的 commit 和 diff。
+2. 只寫使用者感覺得到的改動，用他們畫面上的詞，一件一句。全是內部改動就不寫，回報「這次沒有要公告的」。
+3. 不寫人名、客戶名、病人資料、卡號、PR 號、網址、commit 代號。不要直接貼 commit 或 PR 標題。
+4. JSON：{ "title", "version", "items": [{ "kind": "new"|"better"|"fixed", "text" }] }，
+   標題 80 字內、版本 40 字內、最多 20 件、每件 200 字內。
+5. 先加 --dry-run 跑一次，通過再拿掉：
+   node <prototype-comments 的路徑>/feedback-kit/tools/release-draft.mjs \
+     --firebase-project <gcp 專案> --project <產品代號> --id <版本號> --file - [--dry-run]
+6. 指令停下來就照它說的回報，不要換 --id 繞過，也不要用其他方式寫資料庫。
+7. 不要發布。告訴使用者：草稿在檢視頁「公告」，看過再按發布。
+```
+
 ## 掛上去
 
 ```js
