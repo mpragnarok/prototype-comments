@@ -32,6 +32,8 @@ Firebase 原樣存；Supabase 欄位轉成 snake_case（見 `backends/supabase.s
 | `sentAt` / `openedAt` | number | 送出、開始填寫的時間（毫秒） |
 | `createdAt` | 時間 | 資料庫寫入的時間 |
 
+上版公告是另外的資料，見 [releases.md](releases.md)。
+
 截圖分開存（`shots`／`shot` 欄位／`GET …/screenshot`）：`data:image/jpeg;base64,…`，1 MB 內。
 
 **env**：`device`（`mobile`/`tablet`/`desktop`）、`os`、`osVersion`、`browser`、`browserVersion`、

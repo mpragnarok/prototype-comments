@@ -6,6 +6,7 @@
     //   feedback/{projectId}            一個產品的設定：ownerUid、admins（email 清單）
     //   feedback/{projectId}/items/{id} 一則回饋
     //   feedback/{projectId}/shots/{id} 那則的截圖
+    //   feedback/{projectId}/releases、release-drafts、reads  上版公告，見最下面
     //
     // 誰能做什麼：
     //   使用者（匿名登入）     只能新增形狀正確的回饋，產品要先存在；讀不回任何一則。
@@ -91,4 +92,47 @@
         && request.resource.data.img is string
         && request.resource.data.img.size() <= 1000000
         && get(/databases/$(database)/documents/feedback/$(projectId)/items/$(itemId)).data.authorUid == request.auth.uid;
+    }
+
+    // ─── 上版公告（release-notes.js）───
+    //   releases/{id}        已發布的，登入的人都讀得到（含掛件的匿名登入）。
+    //                        要限自家使用者，把 request.auth != null 換成你的白名單判斷。
+    //   release-drafts/{id}  草稿，只有產品管理員讀得到。跟已發布的分開放，規則和查詢都不會漏出草稿。
+    //   reads/{uid}          這個人看到哪一則了，只有本人讀寫。
+    function fbkReleaseText(d) {
+      return d.v == 1
+        && d.title is string && d.title.size() <= 80
+        && d.version is string && d.version.size() <= 40
+        && d.items is list && d.items.size() <= 20
+        && d.updatedAt == request.time;
+    }
+    match /feedback/{projectId}/releases/{releaseId} {
+      allow read: if request.auth != null;
+      // 發布時間一定是伺服器時間，之後改字也不能動：小圓點靠它判斷誰還沒看過
+      allow create: if fbkIsAdmin(projectId)
+        && request.resource.data.keys().hasOnly(['v', 'title', 'version', 'items', 'updatedAt', 'publishedAt'])
+        && fbkReleaseText(request.resource.data)
+        && request.resource.data.title.size() > 0 && request.resource.data.items.size() > 0
+        && request.resource.data.publishedAt == request.time;
+      allow update: if fbkIsAdmin(projectId)
+        && request.resource.data.keys().hasOnly(['v', 'title', 'version', 'items', 'updatedAt', 'publishedAt'])
+        && fbkReleaseText(request.resource.data)
+        && request.resource.data.title.size() > 0 && request.resource.data.items.size() > 0
+        && request.resource.data.publishedAt == resource.data.publishedAt;
+      allow delete: if fbkIsAdmin(projectId);
+    }
+    match /feedback/{projectId}/release-drafts/{releaseId} {
+      allow read, delete: if fbkIsAdmin(projectId);
+      allow create, update: if fbkIsAdmin(projectId)
+        && request.resource.data.keys().hasOnly(['v', 'title', 'version', 'items', 'updatedAt'])
+        && fbkReleaseText(request.resource.data);
+    }
+    match /feedback/{projectId}/reads/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && exists(/databases/$(database)/documents/feedback/$(projectId))
+        && request.resource.data.keys().hasOnly(['seenAt'])
+        && request.resource.data.seenAt is timestamp
+        && request.resource.data.seenAt <= request.time;
+      allow delete: if false;
     }
