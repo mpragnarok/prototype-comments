@@ -452,9 +452,15 @@ export function initDrawLayer(target, opts = {}) {
     if (e.target.closest && e.target.closest('.pc-att-lightbox')) return; // 縮圖大圖浮層（掛在 body）不算點外面，不然看圖會把卡存掉關掉
     if (activeNoteEditor) {
       const { ta, c, isEdit, tray } = activeNoteEditor;
+      if (tray && tray.isUploading()) return; // 附件還在上傳：卡留著，關掉會把它丟掉（比照「存紀錄」鈕上傳中不能存）
       const text = ta.value.trim();
-      if (text) saveNote(ta.value, isEdit ? null : pendingAnchor, c.id || null, tray ? tray.attachments() : undefined); // 有內容 → 自動存檔（已傳好的附件一起存）
+      const failed = tray ? tray.failedCount() : 0; // 拆卡前先數（拆卡會收掉附件列）
+      const saved = text ? saveNote(ta.value, isEdit ? null : pendingAnchor, c.id || null, tray ? tray.attachments() : undefined) : null; // 有內容 → 自動存檔（已傳好的附件一起存）
       // 空白 → 不存（不留空紀錄）；不論是否存檔，點外面一律直接關閉（不像 Cancel 鈕會重開 view 卡）。
+      closeAllNoteCards();
+      // 有附件沒傳上去 → 比照「存紀錄」鈕，重開 VIEW 卡說一聲「n 個附件沒存到」（留言本身照存）。
+      if (saved && failed) { openNoteCard(saved); showNoteCardNotice(saved.id, `${failed} 個附件沒存到`); }
+      return;
     }
     closeAllNoteCards();
   }

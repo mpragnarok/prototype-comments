@@ -215,7 +215,10 @@ async function trayUpload(t, item) {
   try {
     const r = await t.upload(item.file);
     if (!t.items.includes(item)) return;
-    item.att = cleanAttachment(Object.assign({ name: item.file.name, type: item.file.type, size: item.file.size }, r));
+    const att = cleanAttachment(Object.assign({ name: item.file.name, type: item.file.type, size: item.file.size }, r));
+    // consumer 沒回 url 也沒回 path → 存進 doc 會被 attachmentsForDoc 濾掉，畫面卻顯示成功；改標失敗讓使用者看得到、可重試。
+    if (!att.url && !att.path) { item.status = 'failed'; trayRender(t); return; }
+    item.att = att;
     item.status = 'done';
   } catch (e) {
     if (!t.items.includes(item)) return;
