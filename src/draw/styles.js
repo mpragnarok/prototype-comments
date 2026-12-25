@@ -238,7 +238,8 @@ html button:where(.pc-draw-rec-tab, .pc-draw-fab, .pc-draw-feedback-box, .pc-age
    不這樣做，視窗窄於約 1500px 時工具列右段（移動、收合鈕）會被抽屜蓋住點不到。
    用 % 不用 vw：fixed 元素的 % 不含捲軸寬，跟抽屜的 right:0 對齊。窄於 640px 抽屜佔掉大半畫面，維持全寬置中。 */
 @media (min-width: 640px) {
-  .pc-draw-toolbar.pc-draw-beside-record { left: calc((100% - 301px) / 2); max-width: calc(100% - 301px - 16px); }
+  .pc-draw-toolbar.pc-draw-beside-record { left: calc((100% - 301px) / 2); max-width: calc(100% - 301px - 16px); gap: 2px; }
+  .pc-draw-toolbar.pc-draw-beside-record .pc-draw-sep { margin: 0; }
 }
 .pc-draw-tool, .pc-draw-tool:is(:hover, :active) {
   position: relative;
@@ -571,7 +572,7 @@ html button:where(.pc-draw-rec-tab, .pc-draw-fab, .pc-draw-feedback-box, .pc-age
   display: flex; align-items: center; gap: 4px; padding: 5px; border: 1px solid var(--pc-border); border-radius: 12px;
   background: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.08); white-space: nowrap; pointer-events: none; }
 .pc-agent-step { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border-radius: 8px;
-  color: var(--pc-muted); font-size: 14px; pointer-events: auto; transition: background .2s ease-out, color .2s ease-out; }
+  color: var(--pc-muted); font-size: 14px; transition: background .2s ease-out, color .2s ease-out; }
 .pc-agent-step.done { color: var(--pc-success); }
 .pc-agent-step.on { padding: 0 12px; background: var(--pc-accent); color: #fff; font-weight: 600; }
 .pc-agent-step.on.you { background: #8a5a00; }

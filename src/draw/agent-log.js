@@ -132,6 +132,8 @@ export function createAgentLog({ host, drawer, projectId, storage, openPanel, re
     if (!ui) return;
     const n = unread();
     [ui.strip, ui.tabs].forEach((root) => { root.querySelector('.pc-agent-badge').textContent = n ? String(n) : ''; });
+    // 底色跟著已讀走（含另一個分頁讀過的）。只拿掉 class、不重建清單，滑鼠下的按鈕才不會被換掉。
+    ui.list.querySelectorAll('.is-unread').forEach((m) => m.classList.toggle('is-unread', Number(m.dataset.seq) > seen()));
   }
 
   function renderPane() {
@@ -173,6 +175,7 @@ export function createAgentLog({ host, drawer, projectId, storage, openPanel, re
   function messageEl(entry, exists) {
     const box = agEl('div', 'pc-agent-msg');
     box.classList.toggle('is-ask', entry.kind === 'ask' && entry.chosen == null);
+    box.dataset.seq = entry.seq || 0;
     box.classList.toggle('is-unread', (entry.seq || 0) > seen());
     const meta = agEl('div', 'pc-agent-meta');
     (entry.objIds || []).forEach((id) => meta.appendChild(chipEl(id, exists)));
@@ -246,7 +249,7 @@ export function createAgentLog({ host, drawer, projectId, storage, openPanel, re
   function stepEl(step, i, current, currentIndex) {
     const node = agEl('div', 'pc-agent-step');
     node.dataset.s = step.s;
-    node.title = step.title;
+    node.setAttribute('aria-label', step.title);
     node.innerHTML = agIcon(step.path, 18);
     node.classList.toggle('done', i < currentIndex);
     if (step.s !== current) return node;

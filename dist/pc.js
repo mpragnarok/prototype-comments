@@ -1,4 +1,4 @@
-/* pc.js eedfae6 2026-12-25T05:13:24Z */
+/* pc.js 4d07dd6 2026-12-25T05:47:04Z */
 const STYLES = `
 /* ── prototype-comments ──────────────────────────── */
 
@@ -2208,7 +2208,8 @@ html button:where(.pc-draw-rec-tab, .pc-draw-fab, .pc-draw-feedback-box, .pc-age
    不這樣做，視窗窄於約 1500px 時工具列右段（移動、收合鈕）會被抽屜蓋住點不到。
    用 % 不用 vw：fixed 元素的 % 不含捲軸寬，跟抽屜的 right:0 對齊。窄於 640px 抽屜佔掉大半畫面，維持全寬置中。 */
 @media (min-width: 640px) {
-  .pc-draw-toolbar.pc-draw-beside-record { left: calc((100% - 301px) / 2); max-width: calc(100% - 301px - 16px); }
+  .pc-draw-toolbar.pc-draw-beside-record { left: calc((100% - 301px) / 2); max-width: calc(100% - 301px - 16px); gap: 2px; }
+  .pc-draw-toolbar.pc-draw-beside-record .pc-draw-sep { margin: 0; }
 }
 .pc-draw-tool, .pc-draw-tool:is(:hover, :active) {
   position: relative;
@@ -2541,7 +2542,7 @@ html button:where(.pc-draw-rec-tab, .pc-draw-fab, .pc-draw-feedback-box, .pc-age
   display: flex; align-items: center; gap: 4px; padding: 5px; border: 1px solid var(--pc-border); border-radius: 12px;
   background: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.08); white-space: nowrap; pointer-events: none; }
 .pc-agent-step { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border-radius: 8px;
-  color: var(--pc-muted); font-size: 14px; pointer-events: auto; transition: background .2s ease-out, color .2s ease-out; }
+  color: var(--pc-muted); font-size: 14px; transition: background .2s ease-out, color .2s ease-out; }
 .pc-agent-step.done { color: var(--pc-success); }
 .pc-agent-step.on { padding: 0 12px; background: var(--pc-accent); color: #fff; font-weight: 600; }
 .pc-agent-step.on.you { background: #8a5a00; }
@@ -3468,6 +3469,8 @@ function createAgentLog({ host, drawer, projectId, storage, openPanel, requestRe
     if (!ui) return;
     const n = unread();
     [ui.strip, ui.tabs].forEach((root) => { root.querySelector('.pc-agent-badge').textContent = n ? String(n) : ''; });
+    // 底色跟著已讀走（含另一個分頁讀過的）。只拿掉 class、不重建清單，滑鼠下的按鈕才不會被換掉。
+    ui.list.querySelectorAll('.is-unread').forEach((m) => m.classList.toggle('is-unread', Number(m.dataset.seq) > seen()));
   }
 
   function renderPane() {
@@ -3509,6 +3512,7 @@ function createAgentLog({ host, drawer, projectId, storage, openPanel, requestRe
   function messageEl(entry, exists) {
     const box = agEl('div', 'pc-agent-msg');
     box.classList.toggle('is-ask', entry.kind === 'ask' && entry.chosen == null);
+    box.dataset.seq = entry.seq || 0;
     box.classList.toggle('is-unread', (entry.seq || 0) > seen());
     const meta = agEl('div', 'pc-agent-meta');
     (entry.objIds || []).forEach((id) => meta.appendChild(chipEl(id, exists)));
@@ -3582,7 +3586,7 @@ function createAgentLog({ host, drawer, projectId, storage, openPanel, requestRe
   function stepEl(step, i, current, currentIndex) {
     const node = agEl('div', 'pc-agent-step');
     node.dataset.s = step.s;
-    node.title = step.title;
+    node.setAttribute('aria-label', step.title);
     node.innerHTML = agIcon(step.path, 18);
     node.classList.toggle('done', i < currentIndex);
     if (step.s !== current) return node;
@@ -4410,7 +4414,7 @@ function initDrawLayer(target, opts = {}) {
       // 有附件沒傳上去 → 也重開 VIEW 卡，在卡上說一聲「n 個附件沒存到」（留言本身照存）。
       if (isEdit || failed) openNoteCard(saved); else closeNoteCard();
       if (failed) showNoteCardNotice(saved.id, `${failed} 個附件沒存到`);
-      if (alsoSend) sendToAgent();
+      if (alsoSend) sendFromNoteCard();
     };
     send.onclick = () => submit(false);
     cancel.onclick = () => cancelNoteInput(body, c);
@@ -4697,11 +4701,7 @@ function initDrawLayer(target, opts = {}) {
       return;
     }
     // 標註/註記早已由 drawStore 自動落盤（畫/存的當下）→ 這裡標記已送出：離開未送清單、從畫布隱藏。
-    objs.forEach(o => { state.sentSigs[o.id] = annotationSig(o); });
-    decs.forEach(d => { state.sentSigs[d.id] = decisionSig(d); });
-    notes.forEach(nn => { state.sentSigs[nn.id] = noteSig(nn); });
-    moves.forEach(mm => { state.sentSigs[mm.id] = moveSig(mm); }); // 位移已由 drawStore 落盤 → 標記已送（離開未送清單，元件維持位移）
-    archiveObjects(objs); // 送出即收納：從畫布消失、留在標注紀錄（可還原）
+    markSent({ objs, decs, notes, moves });
     state.sentConfirmN = n;
     persistSentState(); // 修 bug：持久化「已送」→ 重整/重訂閱後不再把已送標註當未送畫回
     render(); // 隱藏已送標註（inflight 仍在 → renderFeedbackBox 不覆寫下方回執）
@@ -6005,6 +6005,24 @@ function initDrawLayer(target, opts = {}) {
     return payload;
   }
 
+  // 這批送出成功後的記帳：標成已送（離開未送清單；位移的元件維持位移），框送出即收納（可還原）。
+  function markSent({ objs, decs, notes, moves }) {
+    objs.forEach(o => { state.sentSigs[o.id] = annotationSig(o); });
+    decs.forEach(d => { state.sentSigs[d.id] = decisionSig(d); });
+    notes.forEach(nn => { state.sentSigs[nn.id] = noteSig(nn); });
+    moves.forEach(mm => { state.sentSigs[mm.id] = moveSig(mm); });
+    archiveObjects(objs);
+  }
+  // 註記卡 ⌘Enter。有 AI 訊息紀錄時要記帳，不然狀態列一直以為她還沒送；其他 consumer 維持只送不記。
+  async function sendFromNoteCard() {
+    const batch = { objs: checkedObjects(), decs: checkedDecisions(), notes: uncheckedUnsentNotes(), moves: uncheckedUnsentMoves() };
+    const result = await sendToAgent();
+    if (!agentLog.enabled || !result.sent) return;
+    markSent(batch);
+    persistSentState();
+    render();
+  }
+
   // 抽屜 footer「送給 AI（N）」按鈕處理：防重複送出、顯示中間/成功/失敗狀態。
   async function handleDrawerSend() {
     const sendBtn = recordDrawer.querySelector('.pc-draw-rec-send-btn');
@@ -6026,11 +6044,7 @@ function initDrawLayer(target, opts = {}) {
       // 記下這批「實際送出」的標注＋決定簽章 → 面板那幾列標「已送」（改動後簽章變、自動回「未送」）。
       // 註記用 uncheckedUnsentNotes 擷取的那批：隱藏者沒被送出 → 不能蓋 sentSig，
       // 否則 noteSig 不含 hidden，取消隱藏後簽章不變、它永遠回不到送出集合。
-      objs.forEach(o => { state.sentSigs[o.id] = annotationSig(o); });
-      decs.forEach(d => { state.sentSigs[d.id] = decisionSig(d); });
-      notes.forEach(nn => { state.sentSigs[nn.id] = noteSig(nn); });
-      moves.forEach(mm => { state.sentSigs[mm.id] = moveSig(mm); }); // 位移標記已送（元件維持位移，離開未送清單）
-      archiveObjects(objs); // 送出即收納：從畫布消失、留在標注紀錄（可還原）
+      markSent({ objs, decs, notes, moves });
       state.sentConfirmN = n; // outbox 清空清單後，footer 靠此維持「✅ 已送出（N 筆）」確認
       persistSentState(); // 修 bug：持久化「已送」→ 重整/重訂閱後不再把已送標注當未送畫回
       render(); // 立刻更新：畫布隱藏已送標注 + 各列「已送」標記（inflight 仍在 → 不蓋按鈕狀態文字）
@@ -6542,7 +6556,7 @@ function resolveDrawStore(persist) {
 
 // Build stamp: build.py rewrites this to the git short SHA when it bundles
 // dist/pc.js. Stays 'dev' when index.js is imported directly from source.
-export const PC_VERSION = 'eedfae6';
+export const PC_VERSION = '4d07dd6';
 
 // ─── Firebase SDK (ESM, gstatic CDN) ────────────────────────────────────────
 const FB_VER = '12.13.0';

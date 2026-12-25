@@ -44,8 +44,12 @@ async function dragDraw(page, x1, y1, x2, y2) {
   const errors = [];
 
   // 每條測試一個乾淨的 context（localStorage 不互相污染）。
-  async function fresh(fn, { enable = true } = {}) {
-    const ctx = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+  async function fresh(fn, { enable = true, width = 1000 } = {}) {
+    const ctx = await browser.newContext({ viewport: { width, height: 700 } });
+    // 送出時的整頁截圖會從 CDN 抓 html2canvas，機器忙或網路慢就超過等待時間。這支測的不是截圖，換成立即完成的假貨。
+    // REAL_H2C=slow 可重現原本的逾時（讓 CDN 晚 5 秒回）。
+    if (process.env.REAL_H2C === 'slow') await ctx.route(/html2canvas/, (r) => setTimeout(() => r.abort().catch(() => {}), 5000));
+    else await ctx.addInitScript(() => { window.html2canvas = async () => ({ toDataURL: () => 'data:image/png;base64,AA==' }); });
     const page = await ctx.newPage();
     page.setDefaultTimeout(3000);
     page.on('pageerror', e => errors.push(e.message));
@@ -68,6 +72,11 @@ async function dragDraw(page, x1, y1, x2, y2) {
     await page.evaluate(() => window.__api.setTool('rect'));
     await dragDraw(page, x, y, x + w, y + h);
     return page.evaluate(() => window.__api.getObjects().at(-1));
+  };
+  const openPanelForToolbar = async (page) => {
+    await page.click('.pc-draw-send');
+    await page.waitForSelector('.pc-draw-toolbar.pc-draw-beside-record');
+    await page.waitForTimeout(300); // 抽屜滑入的過場
   };
   const log = (page, list) => page.evaluate((l) => window.__api.setAgentLog(l), list);
   const msg = (seq, extra = {}) => ({ id: `r${seq}`, seq, kind: 'reply', message: `訊息 ${seq}`, at: Date.now(), ...extra });
@@ -263,6 +272,63 @@ async function dragDraw(page, x1, y1, x2, y2) {
       assert(await page.isVisible('.pc-draw-rec-send-btn'), '看得到送出鈕');
       eq(await page.getAttribute('.pc-agent-tab[data-pane="mine"]', 'aria-selected'), 'true', '分頁');
     });
+  });
+
+  await test('註記卡按 ⌘Enter 送出也算送過：狀態列不再一直亮「你畫」', async () => {
+    await fresh(async (page) => {
+      await rect(page, 100, 100);
+      await page.evaluate(() => window.__api.setAgentStatus({ state: 'got', at: Date.now() }));
+      eq(await step(page), ['draw'], '還沒送');
+      await page.keyboard.press('c');
+      await page.mouse.click(500, 300);
+      await page.fill('.pc-note-card textarea', '改這裡');
+      await page.press('.pc-note-card textarea', 'Meta+Enter');
+      await page.waitForSelector('.pc-agent-step.on[data-s="got"]');
+    });
+  });
+
+  await test('頁面頂端中間的標題點得到（狀態列不攔點擊）', async () => {
+    await fresh(async (page) => {
+      await page.evaluate(() => {
+        window.__api.setMode('off');
+        const h = document.createElement('h1');
+        h.id = 'top-title';
+        h.textContent = '頂端標題頂端標題頂端標題頂端標題';
+        h.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:64px;margin:0;text-align:center';
+        h.onclick = () => { window.__clicks = (window.__clicks || 0) + 1; };
+        document.body.appendChild(h);
+      });
+      const points = await page.$$eval('.pc-agent-status, .pc-agent-step', els => els.map((e) => {
+        const b = e.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2];
+      }));
+      for (const [x, y] of points) await page.mouse.click(x, y);
+      eq(await page.evaluate(() => window.__clicks || 0), points.length, '每一下都落在標題上');
+    });
+  });
+
+  await test('看過之後藍底就消失，另一個分頁也一樣', async () => {
+    await fresh(async (page) => {
+      const other = await page.context().newPage();
+      await other.goto(URL_);
+      await other.waitForFunction(() => window.__drawTest && window.__drawTest.ready);
+      await other.evaluate(() => { window.__api = window.__drawTest.init({ mode: 'draw', projectId: 'agentlog' }); window.__api.setAgentLog([]); });
+      const list = [msg(1), msg(2)];
+      await log(page, list);
+      await log(other, list);
+      eq(await count(other, '.pc-agent-msg.is-unread'), 2, '另一頁原本未讀');
+      await openAi(page);
+      await page.hover('.pc-agent-msg');
+      eq(await count(page, '.pc-agent-msg.is-unread'), 0, '這一頁');
+      await other.waitForFunction(() => !document.querySelector('.pc-agent-msg.is-unread'));
+    });
+  });
+
+  await test('寬 1200 的視窗打開紀錄欄，下面的工具列仍是一排', async () => {
+    await fresh(async (page) => {
+      await openPanelForToolbar(page);
+      const tops = await page.$$eval('.pc-draw-toolbar .pc-draw-tool', els => [...new Set(els.filter((e) => e.offsetParent).map((e) => Math.round(e.getBoundingClientRect().top)))]);
+      eq(tops.length, 1, `按鈕分成幾排（top=${tops}）`);
+    }, { width: 1200 });
   });
 
   await test('送給 AI 的截圖不含新介面', async () => {

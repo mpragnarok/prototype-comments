@@ -507,7 +507,7 @@ export function initDrawLayer(target, opts = {}) {
       // 有附件沒傳上去 → 也重開 VIEW 卡，在卡上說一聲「n 個附件沒存到」（留言本身照存）。
       if (isEdit || failed) openNoteCard(saved); else closeNoteCard();
       if (failed) showNoteCardNotice(saved.id, `${failed} 個附件沒存到`);
-      if (alsoSend) sendToAgent();
+      if (alsoSend) sendFromNoteCard();
     };
     send.onclick = () => submit(false);
     cancel.onclick = () => cancelNoteInput(body, c);
@@ -794,11 +794,7 @@ export function initDrawLayer(target, opts = {}) {
       return;
     }
     // 標註/註記早已由 drawStore 自動落盤（畫/存的當下）→ 這裡標記已送出：離開未送清單、從畫布隱藏。
-    objs.forEach(o => { state.sentSigs[o.id] = annotationSig(o); });
-    decs.forEach(d => { state.sentSigs[d.id] = decisionSig(d); });
-    notes.forEach(nn => { state.sentSigs[nn.id] = noteSig(nn); });
-    moves.forEach(mm => { state.sentSigs[mm.id] = moveSig(mm); }); // 位移已由 drawStore 落盤 → 標記已送（離開未送清單，元件維持位移）
-    archiveObjects(objs); // 送出即收納：從畫布消失、留在標注紀錄（可還原）
+    markSent({ objs, decs, notes, moves });
     state.sentConfirmN = n;
     persistSentState(); // 修 bug：持久化「已送」→ 重整/重訂閱後不再把已送標註當未送畫回
     render(); // 隱藏已送標註（inflight 仍在 → renderFeedbackBox 不覆寫下方回執）
@@ -2102,6 +2098,24 @@ export function initDrawLayer(target, opts = {}) {
     return payload;
   }
 
+  // 這批送出成功後的記帳：標成已送（離開未送清單；位移的元件維持位移），框送出即收納（可還原）。
+  function markSent({ objs, decs, notes, moves }) {
+    objs.forEach(o => { state.sentSigs[o.id] = annotationSig(o); });
+    decs.forEach(d => { state.sentSigs[d.id] = decisionSig(d); });
+    notes.forEach(nn => { state.sentSigs[nn.id] = noteSig(nn); });
+    moves.forEach(mm => { state.sentSigs[mm.id] = moveSig(mm); });
+    archiveObjects(objs);
+  }
+  // 註記卡 ⌘Enter。有 AI 訊息紀錄時要記帳，不然狀態列一直以為她還沒送；其他 consumer 維持只送不記。
+  async function sendFromNoteCard() {
+    const batch = { objs: checkedObjects(), decs: checkedDecisions(), notes: uncheckedUnsentNotes(), moves: uncheckedUnsentMoves() };
+    const result = await sendToAgent();
+    if (!agentLog.enabled || !result.sent) return;
+    markSent(batch);
+    persistSentState();
+    render();
+  }
+
   // 抽屜 footer「送給 AI（N）」按鈕處理：防重複送出、顯示中間/成功/失敗狀態。
   async function handleDrawerSend() {
     const sendBtn = recordDrawer.querySelector('.pc-draw-rec-send-btn');
@@ -2123,11 +2137,7 @@ export function initDrawLayer(target, opts = {}) {
       // 記下這批「實際送出」的標注＋決定簽章 → 面板那幾列標「已送」（改動後簽章變、自動回「未送」）。
       // 註記用 uncheckedUnsentNotes 擷取的那批：隱藏者沒被送出 → 不能蓋 sentSig，
       // 否則 noteSig 不含 hidden，取消隱藏後簽章不變、它永遠回不到送出集合。
-      objs.forEach(o => { state.sentSigs[o.id] = annotationSig(o); });
-      decs.forEach(d => { state.sentSigs[d.id] = decisionSig(d); });
-      notes.forEach(nn => { state.sentSigs[nn.id] = noteSig(nn); });
-      moves.forEach(mm => { state.sentSigs[mm.id] = moveSig(mm); }); // 位移標記已送（元件維持位移，離開未送清單）
-      archiveObjects(objs); // 送出即收納：從畫布消失、留在標注紀錄（可還原）
+      markSent({ objs, decs, notes, moves });
       state.sentConfirmN = n; // outbox 清空清單後，footer 靠此維持「✅ 已送出（N 筆）」確認
       persistSentState(); // 修 bug：持久化「已送」→ 重整/重訂閱後不再把已送標注當未送畫回
       render(); // 立刻更新：畫布隱藏已送標注 + 各列「已送」標記（inflight 仍在 → 不蓋按鈕狀態文字）
