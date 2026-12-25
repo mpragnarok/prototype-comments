@@ -53,6 +53,11 @@ jobs:
         run: npm run test:e2e:markup
         timeout-minutes: 5
 
+      # AI 訊息紀錄（live-markup 在用，/src 直出、push main 就上線）。
+      - name: e2e (agent log)
+        run: npm run test:e2e:agentlog
+        timeout-minutes: 5
+
       # 視覺 regression：baseline 在 macOS 產生，CI(Linux) 的字型 / emoji 字形渲染本質不同，
       # pixelmatch threshold 無法吸收（非單純 subpixel）。因此在 CI 設為「informational」：
       # 不擋 PR，改上傳截圖 + diff PNG 供人眼審。要讓它變硬 gate 需在同一 Linux 容器重產 baseline。

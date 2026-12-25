@@ -212,14 +212,14 @@ export const DRAW_STYLES = `
       為了不蓋掉本檔按鈕自己的樣式，下面每條按鈕 class 規則都同時寫成 .x, .x:is(:hover, :active)，
       把 hover/active 時的特異度拉到 (0,2,0)。新增按鈕 class 時要照這個寫法。 */
 html :where(.pc-draw-toolbar, .pc-draw-context, .pc-draw-rec-drawer, .pc-draw-help-modal, .pc-draw-reply-layer) button,
-html button:where(.pc-draw-rec-tab, .pc-draw-fab, .pc-draw-feedback-box) {
+html button:where(.pc-draw-rec-tab, .pc-draw-fab, .pc-draw-feedback-box, .pc-agent-strip, .pc-agent-resolved-chip) {
   padding: revert; margin: revert; width: revert; height: revert; min-width: revert; min-height: revert;
   border: revert; border-radius: revert; background: revert; color: revert; font: revert;
   letter-spacing: revert; text-transform: revert; text-shadow: revert; box-shadow: revert;
   transform: revert; transition: revert; opacity: revert; filter: revert; cursor: revert; appearance: revert;
 }
 html :where(.pc-draw-toolbar, .pc-draw-context, .pc-draw-rec-drawer, .pc-draw-help-modal, .pc-draw-reply-layer) button:is(:hover, :active),
-html button:where(.pc-draw-rec-tab, .pc-draw-fab, .pc-draw-feedback-box):is(:hover, :active) {
+html button:where(.pc-draw-rec-tab, .pc-draw-fab, .pc-draw-feedback-box, .pc-agent-strip, .pc-agent-resolved-chip):is(:hover, :active) {
   background: revert; color: revert; border-color: revert; box-shadow: revert; transform: revert; opacity: revert; filter: revert;
 }
 .pc-draw-selection rect[data-handle] { cursor: nwse-resize; }
@@ -489,6 +489,106 @@ html button:where(.pc-draw-rec-tab, .pc-draw-fab, .pc-draw-feedback-box):is(:hov
 /* AI 未連線、已排佇列：用琥珀色與「已送達」的綠/teal 區隔，讓使用者一眼看出差異。 */
 .pc-draw-rec-send-btn.pc-draw-rec-queued { background: var(--pc-warning); }
 .pc-draw-rec-send-btn.pc-draw-rec-queued:disabled { opacity: .85; }
+
+/* ── AI 訊息紀錄（draw/agent-log.js）。只有 consumer 呼叫 setAgentLog 之後才有這些元素。 ──
+   AI 做事＝主色紫；輪到她＝琥珀。 */
+.pc-agent-ui { font-family: system-ui, -apple-system, "PingFang TC", sans-serif; font-variant-numeric: tabular-nums; }
+.pc-agent-ui ::selection { background: rgba(var(--pc-accent-rgb), .18); }
+.pc-agent-ui button:focus-visible, button.pc-agent-ui:focus-visible { outline: 2px solid var(--pc-accent); outline-offset: 2px; }
+.pc-agent-badge { display: inline-block; min-width: 18px; box-sizing: border-box; padding: 0 6px; border-radius: 10px;
+  background: var(--pc-danger); color: #fff; font-size: 12px; line-height: 18px; font-weight: 700; text-align: center; }
+.pc-agent-badge:empty { display: none; }
+/* 收合時的細條：貼右緣，只有圖示和未讀數。 */
+.pc-agent-strip, .pc-agent-strip:is(:hover, :active) {
+  position: fixed; top: 62%; right: 0; transform: translateY(-50%); z-index: 2147483603;
+  display: flex; flex-direction: column; align-items: center; gap: 6px; width: 40px; padding: 14px 0;
+  border: none; border-radius: 10px 0 0 10px; cursor: pointer; background: var(--pc-accent); color: #fff;
+  box-shadow: -2px 0 12px rgba(0,0,0,.2); transition: background .15s ease-out;
+}
+.pc-agent-strip:hover { background: var(--pc-accent-strong); }
+.pc-agent-strip:active { background: var(--pc-accent-strong); box-shadow: -1px 0 6px rgba(0,0,0,.2); }
+.pc-draw-rec-drawer.open ~ .pc-agent-strip { display: none; }
+.pc-agent-tabs { display: flex; align-items: stretch; gap: 4px; height: 48px; flex: none; padding: 0 8px;
+  border-bottom: 1px solid var(--pc-border); }
+.pc-agent-tab, .pc-agent-tab:is(:hover, :active) { display: flex; align-items: center; gap: 6px; padding: 0 10px;
+  border: none; border-bottom: 2px solid transparent; background: none; cursor: pointer;
+  color: var(--pc-muted); font: 600 14px/1 system-ui, -apple-system, sans-serif; }
+.pc-agent-tab:hover { color: var(--pc-accent-strong); }
+.pc-agent-tab[aria-selected="true"] { color: var(--pc-accent-strong); border-bottom-color: var(--pc-accent); }
+.pc-agent-close, .pc-agent-close:is(:hover, :active) { margin-left: auto; align-self: center; border: none; background: none;
+  cursor: pointer; color: var(--pc-muted); font-size: 18px; line-height: 1; padding: 6px 8px; }
+.pc-draw-rec-drawer.pc-agent-pane-ai > :not(.pc-agent-tabs):not(.pc-agent-list) { display: none; }
+.pc-draw-rec-drawer.pc-agent-pane-mine > .pc-agent-list { display: none; }
+.pc-draw-rec-drawer.pc-agent-pane-mine .pc-draw-rec-close { display: none; }
+.pc-agent-list { flex: 1; overflow: auto; padding: 12px; scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+.pc-agent-empty { margin-top: 40px; text-align: center; color: var(--pc-muted); font-size: 14px; }
+.pc-agent-msg { margin-bottom: 8px; padding: 8px 12px; border: 1px solid var(--pc-border); border-radius: 8px;
+  background: #fff; color: #1f2937; font-size: 14px; line-height: 1.5; }
+.pc-agent-msg.is-unread { border-color: var(--pc-accent); background: rgba(var(--pc-accent-rgb), .07); }
+.pc-agent-msg.is-ask { border-color: #B7791F; background: rgba(183, 121, 31, .08); }
+.pc-agent-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pc-agent-time { font-size: 12px; color: var(--pc-muted); }
+.pc-agent-chip { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px;
+  box-sizing: border-box; padding: 0 5px; border-radius: 10px; background: var(--pc-danger); color: #fff; font-size: 12px; font-weight: 700; }
+.pc-agent-chip.is-done { background: var(--pc-success); }
+.pc-agent-chip.is-note { background: var(--pc-accent); }
+.pc-agent-chip.is-gone { background: #64748b; }
+.pc-agent-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pc-agent-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.pc-agent-opt, .pc-agent-opt:is(:hover, :active) { padding: 5px 12px; border: 1px solid #B7791F; border-radius: 7px;
+  background: #fff; color: #855c00; cursor: pointer; font: 500 13px/1.4 system-ui, -apple-system, sans-serif; }
+.pc-agent-opt:hover { background: #fbf4e8; }
+.pc-agent-opt:active { background: #f4e6cc; }
+.pc-agent-opt:disabled { opacity: .5; cursor: default; }
+.pc-agent-answered { margin-top: 4px; color: var(--pc-success); font-size: 13px; }
+.pc-agent-conflict, .pc-agent-failed { width: 100%; margin-top: 4px; color: var(--pc-danger-ink); font-size: 13px; }
+/* 畫布上的框號與框旁的話：整層不吃指標，不擋畫圖。 */
+.pc-agent-marks { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 227; pointer-events: none; }
+.pc-agent-mark { position: absolute; box-sizing: border-box; border-radius: 6px; transition: box-shadow .15s ease-out; }
+.pc-agent-mark.is-ghost { border: 2px dashed var(--pc-danger); }
+.pc-agent-mark.is-glow { box-shadow: 0 0 0 6px rgba(var(--pc-accent-rgb), .3); }
+.pc-agent-num { position: absolute; left: -12px; top: -12px; display: flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: 50%; background: var(--pc-danger); color: #fff; font-size: 12px; font-weight: 700; }
+.pc-agent-mark.is-resolved { width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; visibility: hidden; }
+.pc-agent-mark.is-resolved .pc-agent-num { left: 0; top: 0; background: var(--pc-success); }
+.pc-agent-marks.show-resolved .is-resolved, .pc-agent-mark.is-resolved.is-glow { visibility: visible; }
+.pc-agent-bubble { position: absolute; left: calc(100% + 10px); top: -4px; width: max-content; max-width: 240px;
+  box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--pc-accent); border-radius: 10px; background: #fff;
+  color: #1f2937; font-size: 13px; box-shadow: 0 4px 14px rgba(var(--pc-accent-rgb), .18); }
+.pc-agent-bubble.is-ask { border-color: #B7791F; }
+.pc-agent-bubble.is-below { left: 0; top: calc(100% + 8px); }
+.pc-agent-bubble-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  line-height: 19px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pc-agent-resolved-chip, .pc-agent-resolved-chip:is(:hover, :active) { position: fixed; top: 14px; right: 16px; z-index: 2147483599;
+  padding: 6px 12px; border: 1px solid var(--pc-border); border-radius: 16px; background: #fff; color: var(--pc-success);
+  cursor: pointer; white-space: nowrap; font: 500 13px/1.4 system-ui, -apple-system, sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+.pc-agent-resolved-chip:hover { border-color: var(--pc-success); }
+.pc-agent-resolved-chip:active { background: #eef7f2; }
+.pc-agent-resolved-chip:empty { display: none; }
+.pc-draw-rec-drawer.open ~ .pc-agent-resolved-chip { right: 316px; }
+/* 狀態列：上方置中，一次只亮一格。 */
+.pc-agent-status { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2147483598;
+  display: flex; align-items: center; gap: 4px; padding: 5px; border: 1px solid var(--pc-border); border-radius: 12px;
+  background: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.08); white-space: nowrap; pointer-events: none; }
+.pc-agent-step { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border-radius: 8px;
+  color: var(--pc-muted); font-size: 14px; pointer-events: auto; transition: background .2s ease-out, color .2s ease-out; }
+.pc-agent-step.done { color: var(--pc-success); }
+.pc-agent-step.on { padding: 0 12px; background: var(--pc-accent); color: #fff; font-weight: 600; }
+.pc-agent-step.on.you { background: #8a5a00; }
+.pc-agent-step.on.stale { background: #64748b; }
+.pc-agent-step-age { font-size: 12px; font-weight: 400; }
+.pc-agent-step.on[data-s="work"]:not(.stale) svg { animation: pc-agent-spin 1s linear infinite; }
+@keyframes pc-agent-spin { to { transform: rotate(360deg); } }
+.pc-agent-status.is-offline .pc-agent-step { opacity: .45; }
+.pc-agent-offline { padding: 0 8px; color: var(--pc-danger-ink); font-size: 13px; font-weight: 600; }
+@media (max-width: 639px) {
+  .pc-agent-step-age { display: none; }
+  .pc-agent-resolved-chip, .pc-agent-resolved-chip:is(:hover, :active) { top: 58px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pc-agent-step.on[data-s="work"] svg { animation: none !important; }
+  .pc-agent-mark, .pc-agent-step, .pc-agent-strip { transition: none; }
+}
 `;
 
 export function injectDrawStyles() {

@@ -47,6 +47,7 @@ import {
   buildRecordTab, buildRecordDrawer, buildRecordFilters, syncRecordFilters,
   recordRowEl, replyBubbleEl, replyCardEl,
 } from './record-panel.js';
+import { createAgentLog } from './agent-log.js';
 import {
   createAttachmentTray, attachmentsForDoc, attachmentViewEl, attachNoticeEl, attachDropVeilEl,
   attachFilesFromTransfer, isFileDrag,
@@ -449,6 +450,7 @@ export function initDrawLayer(target, opts = {}) {
     const card = noteLayer.querySelector('.pc-note-card');
     if (!card) { unbindNoteOutsideClose(); return; }
     if (card.contains(e.target)) return; // 點在卡片本身 → 交回卡內各自 handler，不處理
+    if (e.target.closest && e.target.closest('.pc-agent-ui')) return; // AI 訊息紀錄的介面不算點外面
     if (e.target.closest && e.target.closest('.pc-att-lightbox')) return; // 縮圖大圖浮層（掛在 body）不算點外面，不然看圖會把卡存掉關掉
     if (activeNoteEditor) {
       const { ta, c, isEdit, tray } = activeNoteEditor;
@@ -635,7 +637,7 @@ export function initDrawLayer(target, opts = {}) {
     const rel = relWithin(tg);
     openNoteCard({ sel: tg.sel, objId: tg.objId, relX: rel.relX, relY: rel.relY, x: tg.pt.x, y: tg.pt.y, label: tg.label });
   });
-  const actions = { setMode, setTool, setBrush, setColor, setStrokeWidth, setFontSize, setHeads, act, eyedropper: openEyedropper, closeContext: closeContextMenu, send: () => sendToAgent(), openRecord: () => { state.recordOpen = true; renderRecordPanel(); }, collapse: () => collapseToolbar(), toggleNote: () => toggleNote(), toggleMove: () => toggleMove() };
+  const actions = { setMode, setTool, setBrush, setColor, setStrokeWidth, setFontSize, setHeads, act, eyedropper: openEyedropper, closeContext: closeContextMenu, send: () => sendToAgent(), openRecord: () => { state.recordOpen = true; agentLog.showPane('mine'); renderRecordPanel(); }, collapse: () => collapseToolbar(), toggleNote: () => toggleNote(), toggleMove: () => toggleMove() };
   const toolbar = buildToolbar(state, actions, opts);
   document.body.appendChild(toolbar);
   // 收合 FAB：off（放行）模式時工具列收起、改顯右下小圓鈕；點它展開工具列並進繪圖模式。
@@ -715,6 +717,24 @@ export function initDrawLayer(target, opts = {}) {
   };
   document.body.appendChild(recordDrawer);
   document.body.appendChild(recordTab);
+  // AI 訊息紀錄（框號、紀錄分頁、框旁的話、狀態列）。consumer 呼叫 setAgentLog 之前不長任何 DOM。
+  const agentLog = createAgentLog({
+    host, drawer: recordDrawer, projectId: opts.projectId || 'default', storage: _storage,
+    openPanel: (open) => { state.recordOpen = open; renderRecordPanel(); },
+    requestRender: () => render(),
+  });
+  // 給 agentLog 的畫面快照。送出後收起的框標成 ghost：AI 提到它或標成已處理時才顯示。
+  function syncAgentLog() {
+    if (!agentLog.enabled) return;
+    const rect = coordRect();
+    const boxes = state.objects
+      .filter(o => onCurrentScreen(o) && !state.sendUnchecked[o.id] && (!o.hidden || isSent({ ...o, hidden: undefined })))
+      .map(o => ({ obj: o, ghost: !!o.hidden, rect: toPxBox(geomBBox(viewObject(o), resolveO), rect) }));
+    agentLog.sync({
+      objects: state.objects, noteIds: state.notes.map(n => n.id), boxes,
+      pending: checkedObjects().length + checkedDecisions().length + uncheckedUnsentNotes().length + uncheckedUnsentMoves().length,
+    });
+  }
 
   // ── 回饋匣（opt-in opts.feedbackBox / api.setFeedbackBox）：右下常駐「📮 送出回饋（N）」單鍵 ──
   //   N＝未送出的標註 + 已選未送出的決策 + 未送出的註記。按一下＝一次打包送出：
@@ -802,7 +822,7 @@ export function initDrawLayer(target, opts = {}) {
   // 依目前 objects/selectedIds 重畫面板（render() 每次變動都會喚起 → 即時更新）。
   let _recRowSig = null; // 上次實際建出的列集合簽章 → 無變化不重建列 DOM
   function renderRecordPanel() {
-    recordTab.classList.toggle('show', !state.recordOpen);
+    recordTab.classList.toggle('show', !state.recordOpen && !agentLog.enabled);
     recordDrawer.classList.toggle('open', state.recordOpen);
     toolbar.classList.toggle('pc-draw-beside-record', state.recordOpen); // 工具列讓出抽屜的位置（見 styles.js）
     // 佇列＝畫的標注 + 在方案卡上做的「決定」，兩者都可勾選/送出/標已送。
@@ -1014,7 +1034,7 @@ export function initDrawLayer(target, opts = {}) {
     return svg.contains(el) || toolbar.contains(el) || noteLayer.contains(el) || moveLayer.contains(el)
       || replyLayer.contains(el) || recordDrawer.contains(el) || recordTab.contains(el)
       || (contextMenu && contextMenu.contains(el)) || el.id === 'pc-draw-fab'
-      || (feedbackBox && feedbackBox.contains(el));
+      || (feedbackBox && feedbackBox.contains(el)) || !!el.closest?.('.pc-agent-ui');
   }
   function isMovableEl(el) {
     if (!el || el === document.body || el === document.documentElement) return false;
@@ -1315,6 +1335,7 @@ export function initDrawLayer(target, opts = {}) {
       if (o !== state.draft && o.hidden) return; // 送出後收納 → 不畫在畫布（保留在標注紀錄，可還原）
       if (o !== state.draft && state.sendUnchecked[o.id]) return; // 標注紀錄取消勾選 → 從畫布隱藏（也不進送出截圖）
       if (o.id === state.editingId) return;       // 正在編輯的文字 → 隱藏原件，只留輸入框（不重疊兩個）
+      if (o !== state.draft && agentLog.isResolved(o.id)) return; // AI 標成已處理 → 原框收掉，改顯示綠勾
       const vo = viewObject(o); // arrow/line anchor → 解析後端點渲染
       if (vo.tool === 'comment') vo.seq = _commentSeqMap.get(o.id) ?? ++_commentSeqFallback; // [fix5] stable
       const node = renderObject(vo, rect, svg);
@@ -1336,6 +1357,7 @@ export function initDrawLayer(target, opts = {}) {
     renderNotes();    // 元件註記 pin：隨元件 scroll/resize 重新定位
     renderMoves();    // 元件位移：把位移紀錄重放到真實元件（換頁/重載/scroll 皆重放，冪等）
     renderFeedbackBox(); // 回饋匣（若啟用）：更新「📮 送出回饋（N）」計數
+    syncAgentLog();
   }
 
   // ── AI 方案卡（reply 通道）：渲染 + 輪詢 + 回送選擇 ─────────────────────────────
@@ -1446,6 +1468,7 @@ export function initDrawLayer(target, opts = {}) {
     if (cmd.type === 'create' && cmd.obj && cmd.obj.screenId == null && typeof opts.getScreenId === 'function') {
       cmd.obj.screenId = currentScreenId();
     }
+    if (cmd.type === 'create' && cmd.obj) agentLog.assignNumber(cmd.obj, state.objects);
     state.objects = applyCommand(state.objects, cmd);
     markTombstones(deletedIdsOf(cmd), true); // 刪除類 command → 記墓碑（create/update 為空集 → no-op）
     history.push(cmd);
@@ -1520,6 +1543,7 @@ export function initDrawLayer(target, opts = {}) {
       if (doc.deleted) {
         const at = Number(doc.deletedAt) || Date.now();
         if (!state.tombstones[doc.id] || at > state.tombstones[doc.id]) state.tombstones[doc.id] = at;
+        bumpIdSeq([doc.id]);
         if (localObjIds.has(doc.id)) { state.objects = state.objects.filter(o => o.id !== doc.id); changed = true; }
         if (localNoteIds.has(doc.id)) { state.notes = state.notes.filter(n => n.id !== doc.id); changed = true; }
         if (localMoveIds.has(doc.id)) { const m = state.moves.find(x => x.id === doc.id); if (m) resetMoveOf(m.sel, querySelectorSafe(m.sel)); state.moves = state.moves.filter(x => x.id !== doc.id); changed = true; }
@@ -1562,7 +1586,7 @@ export function initDrawLayer(target, opts = {}) {
   }
   // Firestore doc（含 updatedAt 等 metadata）→ 乾淨 DrawObject（丟掉非向量欄位）。
   function rehydrateDrawing(doc) {
-    const obj = makeDrawObject({ id: doc.id, tool: doc.tool, geom: doc.geom, style: doc.style, text: doc.text, screenId: doc.screenId, hidden: doc.hidden, archivedAt: doc.archivedAt });
+    const obj = makeDrawObject({ id: doc.id, tool: doc.tool, geom: doc.geom, style: doc.style, text: doc.text, screenId: doc.screenId, hidden: doc.hidden, archivedAt: doc.archivedAt, n: doc.n });
     if (doc.label != null) obj.label = doc.label;
     if (doc.anchor != null) obj.anchor = doc.anchor;
     if (doc.groupId != null) obj.groupId = doc.groupId;
@@ -1694,7 +1718,7 @@ export function initDrawLayer(target, opts = {}) {
     for (let i = state.objects.length - 1; i >= 0; i--) {
       const o = state.objects[i];
       if (isSent(o)) continue; // 已送出隱藏 → 不可選
-      if (state.sendUnchecked[o.id]) continue; // 取消勾選隱藏 → 不可選
+      if (state.sendUnchecked[o.id] || agentLog.isResolved(o.id)) continue; // 取消勾選隱藏／已處理收掉 → 不可選
       const ends = (o.tool === 'arrow' || o.tool === 'line') ? resolveO(o) : null;
       const d = objHitDist(o, p, tol, ends);
       if (d === Infinity) continue;
@@ -1707,7 +1731,7 @@ export function initDrawLayer(target, opts = {}) {
     // 第二輪：bbox 後援 → 點在大空白外框內也選得到（如鉛筆捲線內側、未重疊時）
     for (let i = state.objects.length - 1; i >= 0; i--) {
       const o = state.objects[i];
-      if (isSent(o)) continue; // 已送出隱藏 → 不可選
+      if (isSent(o) || agentLog.isResolved(o.id)) continue; // 已送出隱藏／已處理收掉 → 不可選
       const b = geomBBox(o, resolveO);
       if (p.x >= b.x - tol && p.x <= b.x + b.w + tol && p.y >= b.y - tol && p.y <= b.y + b.h + tol) return o;
     }
@@ -1986,6 +2010,7 @@ export function initDrawLayer(target, opts = {}) {
   // 截圖要排除的 overlay chrome（工具列/抽屜/方案卡/選單/編輯框）＋未勾選送出的標注（讓截圖=送出內容一致）。
   function isCaptureExcluded(el) {
     if (!el || !el.classList) return false;
+    if (el.classList.contains('pc-agent-ui')) return true; // AI 訊息紀錄的介面不入鏡
     if (el.classList.contains('pc-draw-toolbar') || el.classList.contains('pc-draw-reply-layer')
       || el.classList.contains('pc-draw-rec-tab') || el.classList.contains('pc-draw-text-input')
       || el.id === 'pc-draw-rec-drawer' || el.id === 'pc-draw-context') return true;
@@ -2414,6 +2439,7 @@ export function initDrawLayer(target, opts = {}) {
           ...state.objects.map(o => o.groupId).filter(Boolean),
           ...state.notes.map(n => n.id),
           ...state.moves.map(m => m.id),
+          ...Object.keys(state.tombstones),
         ]);
       }
     } catch (_) { /* localStorage 失敗 / JSON 損毀 → 從空白開始 */ }
@@ -2452,6 +2478,11 @@ export function initDrawLayer(target, opts = {}) {
     buildExport: exportPayload,            // 結構化 JSON（selector + text + geom）
     capturePng,                            // async → PNG dataURL
     isExcludedFromCapture: el => isCaptureExcluded(el), // 測試用：某元素是否被排除出送出截圖
+    // AI 訊息紀錄（見 draw/agent-log.js）。第一次 setAgentLog 才啟用。
+    setAgentLog: entries => agentLog.setEntries(entries),
+    setResolved: ids => agentLog.setResolved(ids),
+    setAgentStatus: status => agentLog.setStatus(status),
+    setAgentLogHandlers: handlers => agentLog.setHandlers(handlers),
     sendToAgent,                           // async (opts?) → {json, png, sent}；回 payload
     setExportEndpoint: url => { state.exportEndpoint = url; },
     getAnnotationRows: () => annotationRows(state.objects, state.sentSigs), // P6 面板 row 資料（純函式包裝）
@@ -2531,6 +2562,7 @@ export function initDrawLayer(target, opts = {}) {
     destroy: () => {
       stopLive(); // Batch 4：拆掉 live reposition 監聽/rAF/ResizeObserver
       replyPolling = false; // 停掉 AI 方案卡輪詢
+      agentLog.destroy();
       [...moveOrigTransform.keys()].forEach(sel => { resetMoveOf(sel, querySelectorSafe(sel)); }); // 還原被拖過的真實元件 transform
       svg.remove(); toolbar.remove(); contextMenu.remove(); replyLayer.remove();
       closeAllNoteCards(); // 先走拆卡出口（釋放附件預覽）
