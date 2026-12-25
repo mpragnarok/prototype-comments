@@ -153,12 +153,13 @@ export function bumpIdSeq(ids) {
 
 // 組裝一個 DrawObject（plan §4.2 子集：id/tool/geom/style[/text]）。
 // z 由繪圖層在 commit 時依 DOM 順序戳上（stampZ），純函式不負責。
-export function makeDrawObject({ id, tool, geom, style, text, imageRef, endAnchors, screenId, hidden, archivedAt } = {}) {
+export function makeDrawObject({ id, tool, geom, style, text, imageRef, endAnchors, screenId, hidden, archivedAt, n } = {}) {
   const obj = { id: id || nextDrawId(), tool, geom, style: normalizeStyle(style) };
   if (text != null) obj.text = text;
   if (imageRef != null) obj.imageRef = imageRef; // image 物件的 dataURL（P3）/ 本機路徑（P4）
   if (endAnchors != null) obj.endAnchors = endAnchors; // arrow/line 端點 element/object 硬鎖
   if (screenId != null) obj.screenId = screenId; // 決策 A：標注所屬頁面/screen（未傳＝全域，向後相容全畫）
+  if (n != null) obj.n = n; // 框號（AI 訊息紀錄啟用時才給）
   if (hidden) obj.hidden = true; // 送出後「收納」：從畫布隱藏、仍留標注紀錄（可還原）
   if (archivedAt != null) obj.archivedAt = archivedAt; // 收納時間戳（ms）
   return obj;
@@ -167,6 +168,7 @@ export function makeDrawObject({ id, tool, geom, style, text, imageRef, endAncho
 // 精簡序列化（之後匯出給 AI 用）。z 若已戳上則一併輸出。
 export function serializeDrawObject(obj) {
   const out = { id: obj.id, tool: obj.tool, geom: obj.geom, style: obj.style };
+  if (obj.n != null) out.n = obj.n;
   if (obj.text != null) out.text = obj.text;
   if (obj.label != null && obj.label !== '') out.label = obj.label; // 綁定標籤
   if (obj.anchor != null) out.anchor = obj.anchor;                  // elementFromPoint selector
@@ -190,7 +192,7 @@ export function serializeObjectsForLocal(objects) {
 export function hydrateObjectsFromLocal(docs) {
   if (!Array.isArray(docs)) return [];
   return docs.map(doc => {
-    const obj = makeDrawObject({ id: doc.id, tool: doc.tool, geom: doc.geom, style: doc.style, text: doc.text, screenId: doc.screenId, hidden: doc.hidden, archivedAt: doc.archivedAt });
+    const obj = makeDrawObject({ id: doc.id, tool: doc.tool, geom: doc.geom, style: doc.style, text: doc.text, screenId: doc.screenId, hidden: doc.hidden, archivedAt: doc.archivedAt, n: doc.n });
     if (doc.label != null) obj.label = doc.label;
     if (doc.anchor != null) obj.anchor = doc.anchor;
     if (doc.endAnchors != null) obj.endAnchors = doc.endAnchors;
@@ -205,6 +207,7 @@ export function hydrateObjectsFromLocal(docs) {
 // 只保留向量欄位：id / tool / geom / style（＋有意義時的 text / label / anchor / z）。
 export function drawingToDoc(obj) {
   const doc = { id: obj.id, tool: obj.tool, geom: obj.geom, style: obj.style };
+  if (obj.n != null) doc.n = obj.n;
   if (obj.text != null) doc.text = obj.text;                       // 文字工具內容
   if (obj.label != null && obj.label !== '') doc.label = obj.label; // 綁定標籤
   if (obj.anchor != null) doc.anchor = obj.anchor;                 // elementFromPoint selector

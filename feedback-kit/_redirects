@@ -1,0 +1,3 @@
+# Cloudflare Pages（輸出目錄 = feedback-kit）用：打開網址直接進檢視頁。
+# Netlify 只讀 repo 根目錄的 _redirects，這份不影響現在的 prototype-comments 網站。
+/  /dashboard/  302

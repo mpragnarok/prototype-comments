@@ -13,6 +13,7 @@
     "test:e2e:draw": "node test/e2e/draw-layer.spec.js",
     "test:e2e:pagescope": "node test/e2e/draw-page-scope.spec.js",
     "test:e2e:feedback": "node test/e2e/feedback-box.spec.js",
+    "test:e2e:agentlog": "node test/e2e/agent-log.spec.js",
     "test:e2e:anchor": "node test/e2e/anchor-selector.spec.js",
     "test:e2e:anchorstable": "node test/e2e/anchor-stability.spec.js",
     "test:e2e:markup": "node test/e2e/element-markup.spec.js",
@@ -34,12 +35,15 @@
     "test:visual": "node test/visual/visual-shot.js",
     "test:visual:update": "node test/visual/visual-shot.js --update",
     "lint": "biome lint .",
-    "test:all": "npm run test:unit && npm run test:unit:attach && npm run test:cdn && npm run test:dist-sync && npm run test:e2e && npm run test:e2e:draw && npm run test:e2e:pagescope && npm run test:e2e:feedback && npm run test:e2e:anchor && npm run test:e2e:anchorstable && npm run test:e2e:markup && npm run test:e2e:note && npm run test:e2e:notedel && npm run test:e2e:notemultiline && npm run test:e2e:noterange && npm run test:e2e:noteoutside && npm run test:e2e:noteeditghost && npm run test:e2e:noteattach && npm run test:e2e:spec && npm run test:e2e:comments && npm run test:e2e:userfeedback && npm run test:e2e:drag && npm run test:e2e:timeline && npm run test:e2e:sendscope && npm run test:e2e:allbox && npm run test:e2e:toolbarlayout && npm run test:visual",
+    "test:all": "npm run test:unit && npm run test:unit:attach && npm run test:cdn && npm run test:dist-sync && npm run test:e2e && npm run test:e2e:draw && npm run test:e2e:pagescope && npm run test:e2e:feedback && npm run test:e2e:anchor && npm run test:e2e:anchorstable && npm run test:e2e:markup && npm run test:e2e:releases && npm run test:e2e:note && npm run test:e2e:notedel && npm run test:e2e:notemultiline && npm run test:e2e:noterange && npm run test:e2e:noteoutside && npm run test:e2e:noteeditghost && npm run test:e2e:noteattach && npm run test:e2e:spec && npm run test:e2e:comments && npm run test:e2e:userfeedback && npm run test:e2e:drag && npm run test:e2e:timeline && npm run test:e2e:sendscope && npm run test:e2e:allbox && npm run test:e2e:toolbarlayout && npm run test:e2e:agentlog && npm run test:visual",
     "test": "npm run test:e2e && npm run test:visual",
-    "test:e2e:userfeedback": "node test/e2e/user-feedback.spec.js"
+    "test:e2e:userfeedback": "node test/e2e/user-feedback.spec.js",
+    "test:e2e:releases": "node test/e2e/release-notes.spec.js",
+    "test:feedbackkit": "node --test feedback-kit/test/capture.spec.mjs feedback-kit/test/adapters.spec.mjs feedback-kit/test/releases.spec.mjs feedback-kit/test/release-draft.spec.mjs && node feedback-kit/test/flow.jsdom.mjs && node feedback-kit/test/privacy.jsdom.mjs && node feedback-kit/test/placement.jsdom.mjs && node feedback-kit/test/dashboard.jsdom.mjs && node feedback-kit/test/app.jsdom.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.2",
+    "jsdom": "^26.1.0",
     "pixelmatch": "^7.2.0",
     "playwright": "^1.52.0",
     "pngjs": "^7.0.0"

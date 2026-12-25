@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>回饋檢視</title>
+<style>
+  body{margin:0;background:#fff;color:#1d1f3d;font:15px/1.6 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif}
+  *{box-sizing:border-box;min-width:0}
+  .gate{max-width:520px;margin:10vh auto;padding:0 20px}
+  .gate h1{font-size:24px;margin:0 0 6px}
+  .gate p{color:#6b6c80;margin:0 0 16px}
+  .gate label{display:block;margin:14px 0 4px;font-size:13px;font-weight:600;color:#6b6c80}
+  .gate input,.gate select,.gate textarea{width:100%;font:inherit;font-size:16px;color:inherit;padding:9px 12px;border:1px solid #d4d4df;border-radius:10px;background:#fff}
+  .gate textarea{min-height:150px;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+  .hint{font-size:12.5px;color:#8a8b9c;margin:4px 0 0}
+  .gate .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+  .btn{min-height:42px;padding:0 18px;border-radius:21px;border:1px solid #d4d4df;background:#fff;color:#1d1f3d;font:inherit;font-weight:600;cursor:pointer}
+  .btn.primary{background:#2b2d7c;border-color:#2b2d7c;color:#fff}
+  .btn[disabled]{opacity:.5;cursor:default}
+  .err{color:#b4232a;margin-top:12px;font-size:14px}
+  .ok{color:#1b7a4b;margin-top:12px;font-size:14px}
+  #app>.top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end;padding:8px 20px;border-bottom:1px solid #e4e4ec;font-size:13.5px;color:#6b6c80}
+  .top .who{margin-right:auto}
+  .top button{min-height:32px;padding:0 12px;border-radius:16px;border:1px solid #e4e4ec;background:#fff;color:#1d1f3d;font:inherit;cursor:pointer}
+  .top .views{display:flex;gap:6px}
+  .top .views button[aria-pressed=true]{border-color:#2b2d7c;color:#2b2d7c;font-weight:700;background:#2b2d7c0d}
+  .admins{padding:14px 20px;border-bottom:1px solid #e4e4ec;background:#fafafc;display:none}
+  .admins.show{display:block}
+  .admins ul{list-style:none;margin:6px 0 10px;padding:0}
+  .admins li{display:flex;gap:8px;align-items:center;padding:3px 0}
+  .admins li button{min-height:28px;padding:0 10px;border-radius:14px;border:1px solid #e4e4ec;background:#fff;font:inherit;font-size:13px;cursor:pointer}
+  .admins form{display:flex;gap:8px;flex-wrap:wrap}
+  .admins input{flex:1;min-width:200px;font:inherit;font-size:16px;padding:7px 10px;border:1px solid #d4d4df;border-radius:10px}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="app"><div class="gate"><h1>回饋檢視</h1><p>載入中…</p></div></div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

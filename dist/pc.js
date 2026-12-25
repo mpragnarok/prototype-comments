@@ -1,4 +1,4 @@
-/* pc.js faaf064 2026-12-23T06:49:07Z */
+/* pc.js d3a3430 2026-12-25T09:31:07Z */
 const STYLES = `
 /* ── prototype-comments ──────────────────────────── */
 
@@ -1840,12 +1840,13 @@ function bumpIdSeq(ids) {
 
 // 組裝一個 DrawObject（plan §4.2 子集：id/tool/geom/style[/text]）。
 // z 由繪圖層在 commit 時依 DOM 順序戳上（stampZ），純函式不負責。
-function makeDrawObject({ id, tool, geom, style, text, imageRef, endAnchors, screenId, hidden, archivedAt } = {}) {
+function makeDrawObject({ id, tool, geom, style, text, imageRef, endAnchors, screenId, hidden, archivedAt, n } = {}) {
   const obj = { id: id || nextDrawId(), tool, geom, style: normalizeStyle(style) };
   if (text != null) obj.text = text;
   if (imageRef != null) obj.imageRef = imageRef; // image 物件的 dataURL（P3）/ 本機路徑（P4）
   if (endAnchors != null) obj.endAnchors = endAnchors; // arrow/line 端點 element/object 硬鎖
   if (screenId != null) obj.screenId = screenId; // 決策 A：標注所屬頁面/screen（未傳＝全域，向後相容全畫）
+  if (n != null) obj.n = n; // 框號（AI 訊息紀錄啟用時才給）
   if (hidden) obj.hidden = true; // 送出後「收納」：從畫布隱藏、仍留標注紀錄（可還原）
   if (archivedAt != null) obj.archivedAt = archivedAt; // 收納時間戳（ms）
   return obj;
@@ -1854,6 +1855,7 @@ function makeDrawObject({ id, tool, geom, style, text, imageRef, endAnchors, scr
 // 精簡序列化（之後匯出給 AI 用）。z 若已戳上則一併輸出。
 function serializeDrawObject(obj) {
   const out = { id: obj.id, tool: obj.tool, geom: obj.geom, style: obj.style };
+  if (obj.n != null) out.n = obj.n;
   if (obj.text != null) out.text = obj.text;
   if (obj.label != null && obj.label !== '') out.label = obj.label; // 綁定標籤
   if (obj.anchor != null) out.anchor = obj.anchor;                  // elementFromPoint selector
@@ -1877,7 +1879,7 @@ function serializeObjectsForLocal(objects) {
 function hydrateObjectsFromLocal(docs) {
   if (!Array.isArray(docs)) return [];
   return docs.map(doc => {
-    const obj = makeDrawObject({ id: doc.id, tool: doc.tool, geom: doc.geom, style: doc.style, text: doc.text, screenId: doc.screenId, hidden: doc.hidden, archivedAt: doc.archivedAt });
+    const obj = makeDrawObject({ id: doc.id, tool: doc.tool, geom: doc.geom, style: doc.style, text: doc.text, screenId: doc.screenId, hidden: doc.hidden, archivedAt: doc.archivedAt, n: doc.n });
     if (doc.label != null) obj.label = doc.label;
     if (doc.anchor != null) obj.anchor = doc.anchor;
     if (doc.endAnchors != null) obj.endAnchors = doc.endAnchors;
@@ -1892,6 +1894,7 @@ function hydrateObjectsFromLocal(docs) {
 // 只保留向量欄位：id / tool / geom / style（＋有意義時的 text / label / anchor / z）。
 function drawingToDoc(obj) {
   const doc = { id: obj.id, tool: obj.tool, geom: obj.geom, style: obj.style };
+  if (obj.n != null) doc.n = obj.n;
   if (obj.text != null) doc.text = obj.text;                       // 文字工具內容
   if (obj.label != null && obj.label !== '') doc.label = obj.label; // 綁定標籤
   if (obj.anchor != null) doc.anchor = obj.anchor;                 // elementFromPoint selector
@@ -2181,14 +2184,14 @@ const DRAW_STYLES = `
       為了不蓋掉本檔按鈕自己的樣式，下面每條按鈕 class 規則都同時寫成 .x, .x:is(:hover, :active)，
       把 hover/active 時的特異度拉到 (0,2,0)。新增按鈕 class 時要照這個寫法。 */
 html :where(.pc-draw-toolbar, .pc-draw-context, .pc-draw-rec-drawer, .pc-draw-help-modal, .pc-draw-reply-layer) button,
-html button:where(.pc-draw-rec-tab, .pc-draw-fab, .pc-draw-feedback-box) {
+html button:where(.pc-draw-rec-tab, .pc-draw-fab, .pc-draw-feedback-box, .pc-agent-strip, .pc-agent-resolved-chip) {
   padding: revert; margin: revert; width: revert; height: revert; min-width: revert; min-height: revert;
   border: revert; border-radius: revert; background: revert; color: revert; font: revert;
   letter-spacing: revert; text-transform: revert; text-shadow: revert; box-shadow: revert;
   transform: revert; transition: revert; opacity: revert; filter: revert; cursor: revert; appearance: revert;
 }
 html :where(.pc-draw-toolbar, .pc-draw-context, .pc-draw-rec-drawer, .pc-draw-help-modal, .pc-draw-reply-layer) button:is(:hover, :active),
-html button:where(.pc-draw-rec-tab, .pc-draw-fab, .pc-draw-feedback-box):is(:hover, :active) {
+html button:where(.pc-draw-rec-tab, .pc-draw-fab, .pc-draw-feedback-box, .pc-agent-strip, .pc-agent-resolved-chip):is(:hover, :active) {
   background: revert; color: revert; border-color: revert; box-shadow: revert; transform: revert; opacity: revert; filter: revert;
 }
 .pc-draw-selection rect[data-handle] { cursor: nwse-resize; }
@@ -2207,7 +2210,8 @@ html button:where(.pc-draw-rec-tab, .pc-draw-fab, .pc-draw-feedback-box):is(:hov
    不這樣做，視窗窄於約 1500px 時工具列右段（移動、收合鈕）會被抽屜蓋住點不到。
    用 % 不用 vw：fixed 元素的 % 不含捲軸寬，跟抽屜的 right:0 對齊。窄於 640px 抽屜佔掉大半畫面，維持全寬置中。 */
 @media (min-width: 640px) {
-  .pc-draw-toolbar.pc-draw-beside-record { left: calc((100% - 301px) / 2); max-width: calc(100% - 301px - 16px); }
+  .pc-draw-toolbar.pc-draw-beside-record { left: calc((100% - 301px) / 2); max-width: calc(100% - 301px - 16px); gap: 2px; }
+  .pc-draw-toolbar.pc-draw-beside-record .pc-draw-sep { margin: 0; }
 }
 .pc-draw-tool, .pc-draw-tool:is(:hover, :active) {
   position: relative;
@@ -2458,6 +2462,106 @@ html button:where(.pc-draw-rec-tab, .pc-draw-fab, .pc-draw-feedback-box):is(:hov
 /* AI 未連線、已排佇列：用琥珀色與「已送達」的綠/teal 區隔，讓使用者一眼看出差異。 */
 .pc-draw-rec-send-btn.pc-draw-rec-queued { background: var(--pc-warning); }
 .pc-draw-rec-send-btn.pc-draw-rec-queued:disabled { opacity: .85; }
+
+/* ── AI 訊息紀錄（draw/agent-log.js）。只有 consumer 呼叫 setAgentLog 之後才有這些元素。 ──
+   AI 做事＝主色紫；輪到她＝琥珀。 */
+.pc-agent-ui { font-family: system-ui, -apple-system, "PingFang TC", sans-serif; font-variant-numeric: tabular-nums; }
+.pc-agent-ui ::selection { background: rgba(var(--pc-accent-rgb), .18); }
+.pc-agent-ui button:focus-visible, button.pc-agent-ui:focus-visible { outline: 2px solid var(--pc-accent); outline-offset: 2px; }
+.pc-agent-badge { display: inline-block; min-width: 18px; box-sizing: border-box; padding: 0 6px; border-radius: 10px;
+  background: var(--pc-danger); color: #fff; font-size: 12px; line-height: 18px; font-weight: 700; text-align: center; }
+.pc-agent-badge:empty { display: none; }
+/* 收合時的細條：貼右緣，只有圖示和未讀數。 */
+.pc-agent-strip, .pc-agent-strip:is(:hover, :active) {
+  position: fixed; top: 62%; right: 0; transform: translateY(-50%); z-index: 2147483603;
+  display: flex; flex-direction: column; align-items: center; gap: 6px; width: 40px; padding: 14px 0;
+  border: none; border-radius: 10px 0 0 10px; cursor: pointer; background: var(--pc-accent); color: #fff;
+  box-shadow: -2px 0 12px rgba(0,0,0,.2); transition: background .15s ease-out;
+}
+.pc-agent-strip:hover { background: var(--pc-accent-strong); }
+.pc-agent-strip:active { background: var(--pc-accent-strong); box-shadow: -1px 0 6px rgba(0,0,0,.2); }
+.pc-draw-rec-drawer.open ~ .pc-agent-strip { display: none; }
+.pc-agent-tabs { display: flex; align-items: stretch; gap: 4px; height: 48px; flex: none; padding: 0 8px;
+  border-bottom: 1px solid var(--pc-border); }
+.pc-agent-tab, .pc-agent-tab:is(:hover, :active) { display: flex; align-items: center; gap: 6px; padding: 0 10px;
+  border: none; border-bottom: 2px solid transparent; background: none; cursor: pointer;
+  color: var(--pc-muted); font: 600 14px/1 system-ui, -apple-system, sans-serif; }
+.pc-agent-tab:hover { color: var(--pc-accent-strong); }
+.pc-agent-tab[aria-selected="true"] { color: var(--pc-accent-strong); border-bottom-color: var(--pc-accent); }
+.pc-agent-close, .pc-agent-close:is(:hover, :active) { margin-left: auto; align-self: center; border: none; background: none;
+  cursor: pointer; color: var(--pc-muted); font-size: 18px; line-height: 1; padding: 6px 8px; }
+.pc-draw-rec-drawer.pc-agent-pane-ai > :not(.pc-agent-tabs):not(.pc-agent-list) { display: none; }
+.pc-draw-rec-drawer.pc-agent-pane-mine > .pc-agent-list { display: none; }
+.pc-draw-rec-drawer.pc-agent-pane-mine .pc-draw-rec-close { display: none; }
+.pc-agent-list { flex: 1; overflow: auto; padding: 12px; scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+.pc-agent-empty { margin-top: 40px; text-align: center; color: var(--pc-muted); font-size: 14px; }
+.pc-agent-msg { margin-bottom: 8px; padding: 8px 12px; border: 1px solid var(--pc-border); border-radius: 8px;
+  background: #fff; color: #1f2937; font-size: 14px; line-height: 1.5; }
+.pc-agent-msg.is-unread { border-color: var(--pc-accent); background: rgba(var(--pc-accent-rgb), .07); }
+.pc-agent-msg.is-ask { border-color: #B7791F; background: rgba(183, 121, 31, .08); }
+.pc-agent-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pc-agent-time { font-size: 12px; color: var(--pc-muted); }
+.pc-agent-chip { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px;
+  box-sizing: border-box; padding: 0 5px; border-radius: 10px; background: var(--pc-danger); color: #fff; font-size: 12px; font-weight: 700; }
+.pc-agent-chip.is-done { background: var(--pc-success); }
+.pc-agent-chip.is-note { background: var(--pc-accent); }
+.pc-agent-chip.is-gone { background: #64748b; }
+.pc-agent-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pc-agent-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.pc-agent-opt, .pc-agent-opt:is(:hover, :active) { padding: 5px 12px; border: 1px solid #B7791F; border-radius: 7px;
+  background: #fff; color: #855c00; cursor: pointer; font: 500 13px/1.4 system-ui, -apple-system, sans-serif; }
+.pc-agent-opt:hover { background: #fbf4e8; }
+.pc-agent-opt:active { background: #f4e6cc; }
+.pc-agent-opt:disabled { opacity: .5; cursor: default; }
+.pc-agent-answered { margin-top: 4px; color: var(--pc-success); font-size: 13px; }
+.pc-agent-conflict, .pc-agent-failed { width: 100%; margin-top: 4px; color: var(--pc-danger-ink); font-size: 13px; }
+/* 畫布上的框號與框旁的話：整層不吃指標，不擋畫圖。 */
+.pc-agent-marks { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 227; pointer-events: none; }
+.pc-agent-mark { position: absolute; box-sizing: border-box; border-radius: 6px; transition: box-shadow .15s ease-out; }
+.pc-agent-mark.is-ghost { border: 2px dashed var(--pc-danger); }
+.pc-agent-mark.is-glow { box-shadow: 0 0 0 6px rgba(var(--pc-accent-rgb), .3); }
+.pc-agent-num { position: absolute; left: -12px; top: -12px; display: flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: 50%; background: var(--pc-danger); color: #fff; font-size: 12px; font-weight: 700; }
+.pc-agent-mark.is-resolved { width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; visibility: hidden; }
+.pc-agent-mark.is-resolved .pc-agent-num { left: 0; top: 0; background: var(--pc-success); }
+.pc-agent-marks.show-resolved .is-resolved, .pc-agent-mark.is-resolved.is-glow { visibility: visible; }
+.pc-agent-bubble { position: absolute; left: calc(100% + 10px); top: -4px; width: max-content; max-width: 240px;
+  box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--pc-accent); border-radius: 10px; background: #fff;
+  color: #1f2937; font-size: 13px; box-shadow: 0 4px 14px rgba(var(--pc-accent-rgb), .18); }
+.pc-agent-bubble.is-ask { border-color: #B7791F; }
+.pc-agent-bubble.is-below { left: 0; top: calc(100% + 8px); }
+.pc-agent-bubble-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  line-height: 19px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pc-agent-resolved-chip, .pc-agent-resolved-chip:is(:hover, :active) { position: fixed; top: 14px; right: 16px; z-index: 2147483599;
+  padding: 6px 12px; border: 1px solid var(--pc-border); border-radius: 16px; background: #fff; color: var(--pc-success);
+  cursor: pointer; white-space: nowrap; font: 500 13px/1.4 system-ui, -apple-system, sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+.pc-agent-resolved-chip:hover { border-color: var(--pc-success); }
+.pc-agent-resolved-chip:active { background: #eef7f2; }
+.pc-agent-resolved-chip:empty { display: none; }
+.pc-draw-rec-drawer.open ~ .pc-agent-resolved-chip { right: 316px; }
+/* 狀態列：上方置中，一次只亮一格。 */
+.pc-agent-status { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2147483598;
+  display: flex; align-items: center; gap: 4px; padding: 5px; border: 1px solid var(--pc-border); border-radius: 12px;
+  background: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.08); white-space: nowrap; pointer-events: none; }
+.pc-agent-step { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border-radius: 8px;
+  color: var(--pc-muted); font-size: 14px; transition: background .2s ease-out, color .2s ease-out; }
+.pc-agent-step.done { color: var(--pc-success); }
+.pc-agent-step.on { padding: 0 12px; background: var(--pc-accent); color: #fff; font-weight: 600; }
+.pc-agent-step.on.you { background: #8a5a00; }
+.pc-agent-step.on.stale { background: #64748b; }
+.pc-agent-step-age { font-size: 12px; font-weight: 400; }
+.pc-agent-step.on[data-s="work"]:not(.stale) svg { animation: pc-agent-spin 1s linear infinite; }
+@keyframes pc-agent-spin { to { transform: rotate(360deg); } }
+.pc-agent-status.is-offline .pc-agent-step { opacity: .45; }
+.pc-agent-offline { padding: 0 8px; color: var(--pc-danger-ink); font-size: 13px; font-weight: 600; }
+@media (max-width: 639px) {
+  .pc-agent-step-age { display: none; }
+  .pc-agent-resolved-chip, .pc-agent-resolved-chip:is(:hover, :active) { top: 58px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pc-agent-step.on[data-s="work"] svg { animation: none !important; }
+  .pc-agent-mark, .pc-agent-step, .pc-agent-strip { transition: none; }
+}
 `;
 
 function injectDrawStyles() {
@@ -3235,6 +3339,335 @@ function replyCardEl(reply, onChoose, onClose, onRechoose) {
 }
 
 /**
+ * draw/agent-log — AI 訊息紀錄：框號、紀錄分頁、框旁的話、已處理綠勾、狀態列。
+ *
+ * consumer 呼叫 api.setAgentLog 之後才長出任何介面；沒呼叫的頁面行為不變。
+ * 訊息內容一律用 textContent：AI 的話不能注入原頁。
+ *
+ * host 由 initDrawLayer 提供 → 這裡不碰它的 state，只吃 render 時傳進來的快照。
+ */
+
+const AGENT_STALE_MS = 10 * 60 * 1000;
+const AGENT_STEPS = [
+  { s: 'draw', label: '你畫', title: '輪到你：畫標註', path: 'M4 20l4-1 11-11-3-3L5 16z' },
+  { s: 'got', label: '收到', title: 'AI 收到了', path: 'M4 13l5 5L20 7' },
+  { s: 'work', label: '在改', title: 'AI 正在改', path: 'M12 3a9 9 0 1 0 9 9' },
+  { s: 'look', label: '請看', title: '輪到你：改好了，請看', path: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z' },
+];
+const AGENT_CHAT_PATH = 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z';
+const agIcon = (d, size) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+
+function agEl(tag, cls, text) {
+  const node = drawHtmlEl(tag, cls);
+  if (text != null) node.textContent = text;
+  return node;
+}
+function agButton(cls, text, onClick) {
+  const b = agEl('button', cls, text);
+  b.type = 'button';
+  b.onclick = onClick;
+  return b;
+}
+const agReadJson = (storage, key, fallback) => {
+  try { return JSON.parse(storage.getItem(key)) || fallback; } catch (_) { return fallback; }
+};
+const agWriteJson = (storage, key, value) => {
+  try { storage.setItem(key, JSON.stringify(value)); } catch (_) { /* 配額或隱私模式：只是少了跨重整的記憶 */ }
+};
+
+// ── 框號 ──────────────────────────────────────────────────────────────────────
+// 新框的號碼寫在物件的 n 上。舊框沒有 n：畫面上補一個，只記在本機對照表，不寫回標註檔。
+// high 只增不減，刪掉的號碼不回收。對照表也讓「框已刪除」的訊息還顯示得出原本的號碼。
+function createAgentNumbers(storage, projectId) {
+  const key = 'pc-draw-n:' + projectId;
+  let mem = { high: 0, ids: {} };
+  const load = () => (storage ? agReadJson(storage, key, mem) : mem);
+  const save = (v) => { mem = v; if (storage) agWriteJson(storage, key, v); };
+  return {
+    register(objects) {
+      const v = load();
+      let changed = false;
+      const set = (id, n) => { if (v.ids[id] !== n) { v.ids[id] = n; changed = true; } if (n > v.high) { v.high = n; changed = true; } };
+      objects.forEach((o) => { if (o.n != null) set(o.id, o.n); });
+      objects.forEach((o) => { if (o.n == null && v.ids[o.id] == null) set(o.id, v.high + 1); });
+      if (changed) save(v);
+    },
+    of: (o) => o.n ?? load().ids[o.id],
+    ofId: (id) => load().ids[id],
+    // 給一個新框。複製出來的框帶著別人的號碼 → 重給。
+    assign(obj, objects) {
+      this.register(objects);
+      if (obj.n != null && !objects.some((o) => o.id !== obj.id && this.of(o) === obj.n)) return;
+      const v = load();
+      v.high += 1;
+      obj.n = v.high;
+      v.ids[obj.id] = obj.n;
+      save(v);
+    },
+  };
+}
+
+function createAgentLog({ host, drawer, projectId, storage, openPanel, requestRender }) {
+  const numbers = createAgentNumbers(storage, projectId);
+  const seenKey = 'pc-agent-seen:' + projectId;
+  const st = {
+    enabled: false, entries: [], resolved: new Set(), status: null, offline: false, showResolved: false,
+    pane: 'ai', pending: 0, glow: new Set(), openedAsks: new Set(), conflicts: new Set(), handlers: {},
+    objects: [], noteIds: new Set(),
+  };
+  let seenMemory = 0;
+  const seen = () => Math.max(seenMemory, storage ? Number(storage.getItem(seenKey)) || 0 : 0);
+  let ui = null, timer = null, listSig = null;
+
+  const lastSeq = () => st.entries.reduce((m, e) => Math.max(m, e.seq || 0), 0);
+  const unread = () => st.entries.filter((e) => (e.seq || 0) > seen()).length;
+  const openAsk = () => st.entries.find((e) => e.kind === 'ask' && e.chosen == null);
+
+  function markRead() {
+    seenMemory = lastSeq();
+    if (storage) { try { storage.setItem(seenKey, String(seenMemory)); } catch (_) { /* 同 agWriteJson */ } }
+    renderBadge();
+  }
+
+  function build() {
+    const strip = agButton('pc-agent-ui pc-agent-strip', null, () => { st.pane = 'ai'; openPanel(true); });
+    strip.title = '打開 AI 訊息紀錄';
+    strip.setAttribute('aria-label', '打開 AI 訊息紀錄');
+    strip.innerHTML = agIcon(AGENT_CHAT_PATH, 20);
+    strip.appendChild(agEl('span', 'pc-agent-badge'));
+
+    const tabs = agEl('div', 'pc-agent-ui pc-agent-tabs');
+    tabs.setAttribute('role', 'tablist');
+    [['ai', 'AI 訊息'], ['mine', '我的標注']].forEach(([pane, label]) => {
+      const t = agButton('pc-agent-tab', label, () => { st.pane = pane; renderPane(); });
+      t.dataset.pane = pane;
+      t.setAttribute('role', 'tab');
+      if (pane === 'ai') t.appendChild(agEl('span', 'pc-agent-badge'));
+      tabs.appendChild(t);
+    });
+    const close = agButton('pc-agent-close', '✕', () => openPanel(false));
+    close.title = '關閉';
+    close.setAttribute('aria-label', '關閉紀錄欄');
+    tabs.appendChild(close);
+
+    const list = agEl('div', 'pc-agent-ui pc-agent-list');
+    list.addEventListener('mouseenter', markRead);
+    drawer.prepend(tabs, list);
+
+    const marks = agEl('div', 'pc-agent-ui pc-agent-marks');
+    host.appendChild(marks);
+
+    const status = agEl('div', 'pc-agent-ui pc-agent-status');
+    status.setAttribute('role', 'status');
+    const chip = agButton('pc-agent-ui pc-agent-resolved-chip', '', () => { st.showResolved = !st.showResolved; renderMarks(); });
+    document.body.append(strip, status, chip);
+    ui = { strip, tabs, list, marks, status, chip };
+    window.addEventListener('storage', onStorage);
+    timer = setInterval(renderStatus, 30_000); // 「N 分鐘前」要自己走
+  }
+  function onStorage(e) { if (e.key === seenKey) renderBadge(); }
+
+  function renderBadge() {
+    if (!ui) return;
+    const n = unread();
+    [ui.strip, ui.tabs].forEach((root) => { root.querySelector('.pc-agent-badge').textContent = n ? String(n) : ''; });
+    // 底色跟著已讀走（含另一個分頁讀過的）。只拿掉 class、不重建清單，滑鼠下的按鈕才不會被換掉。
+    ui.list.querySelectorAll('.is-unread').forEach((m) => m.classList.toggle('is-unread', Number(m.dataset.seq) > seen()));
+  }
+
+  function renderPane() {
+    drawer.classList.toggle('pc-agent-pane-ai', st.pane === 'ai');
+    drawer.classList.toggle('pc-agent-pane-mine', st.pane === 'mine');
+    ui.tabs.querySelectorAll('.pc-agent-tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.pane === st.pane)));
+  }
+
+  // ── 紀錄清單 ────────────────────────────────────────────────────────────────
+  function chipEl(id, exists) {
+    if (st.noteIds.has(id)) return agEl('span', 'pc-agent-chip is-note', '註');
+    const obj = exists.get(id);
+    const n = obj ? numbers.of(obj) : numbers.ofId(id);
+    const chip = agEl('span', 'pc-agent-chip', n != null ? String(n) : '?');
+    chip.classList.toggle('is-gone', !obj);
+    chip.classList.toggle('is-done', !!obj && st.resolved.has(id));
+    if (!obj) chip.title = '這個框已經刪除';
+    return chip;
+  }
+  async function answer(entry, label, buttons) {
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      const r = await st.handlers.onAnswer(entry.id, label);
+      if (r && r.conflict) { st.conflicts.add(entry.id); listSig = null; renderList(); }
+    } catch (_) {
+      buttons.forEach((b) => { b.disabled = false; });
+      const row = buttons[0].parentNode;
+      if (!row.querySelector('.pc-agent-failed')) row.appendChild(agEl('div', 'pc-agent-failed', '沒送出去，再按一次'));
+    }
+  }
+  function askBody(entry) {
+    if (entry.chosen != null) return agEl('div', 'pc-agent-answered', `✓ 你選了：${entry.chosen}`);
+    if (st.conflicts.has(entry.id)) return agEl('div', 'pc-agent-conflict', '這題已經在別的分頁回答了');
+    const row = agEl('div', 'pc-agent-opts');
+    const buttons = (entry.options || []).map((label) => agButton('pc-agent-opt', label, () => answer(entry, label, buttons)));
+    row.append(...buttons);
+    return row;
+  }
+  function messageEl(entry, exists) {
+    const box = agEl('div', 'pc-agent-msg');
+    box.classList.toggle('is-ask', entry.kind === 'ask' && entry.chosen == null);
+    box.dataset.seq = entry.seq || 0;
+    box.classList.toggle('is-unread', (entry.seq || 0) > seen());
+    const meta = agEl('div', 'pc-agent-meta');
+    (entry.objIds || []).forEach((id) => meta.appendChild(chipEl(id, exists)));
+    meta.appendChild(agEl('span', 'pc-agent-time', new Date(entry.at).toLocaleTimeString('zh-TW', { hour12: false })));
+    box.append(meta, agEl('div', 'pc-agent-text', entry.message));
+    if (entry.kind === 'ask') box.appendChild(askBody(entry));
+    box.addEventListener('mouseenter', () => { st.glow = new Set(entry.objIds || []); renderMarks(); });
+    box.addEventListener('mouseleave', () => { st.glow = new Set(); renderMarks(); });
+    return box;
+  }
+  function renderList() {
+    const exists = new Map(st.objects.map((o) => [o.id, o]));
+    // 內容沒變就不重建：整批重畫會讓滑鼠下的按鈕換掉、hover 亮框閃掉。
+    const sig = JSON.stringify([st.entries.map((e) => [e.id, e.message, e.chosen, (e.objIds || []).map((id) => [exists.has(id), st.resolved.has(id), st.noteIds.has(id)])]), [...st.conflicts]]);
+    if (sig === listSig) return;
+    listSig = sig;
+    const list = ui.list;
+    const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+    list.replaceChildren(...(st.entries.length
+      ? st.entries.map((e) => messageEl(e, exists))
+      : [agEl('div', 'pc-agent-empty', '還沒有訊息')]));
+    if (atBottom) list.scrollTop = list.scrollHeight;
+  }
+
+  // ── 畫布上的框號、框旁的話、綠勾 ──────────────────────────────────────────
+  let boxes = [];
+  const latestFor = (id) => [...st.entries].reverse().find((e) => (e.objIds || []).includes(id));
+  function bubbleEl(entry) {
+    const b = agEl('div', 'pc-agent-bubble');
+    b.classList.toggle('is-ask', entry.kind === 'ask' && entry.chosen == null);
+    // 回答過的提問：框旁換成她的答案，不再掛著題目。
+    const text = entry.kind === 'ask' && entry.chosen != null ? `✓ 你選了：${entry.chosen}` : entry.message;
+    b.appendChild(agEl('div', 'pc-agent-bubble-text', text));
+    return b;
+  }
+  function markEl({ obj, rect, ghost }) {
+    const done = st.resolved.has(obj.id);
+    const talk = done ? null : latestFor(obj.id);
+    if (ghost && !done && !talk) return null; // 送出後收起、AI 也沒提到 → 維持收起
+    const n = numbers.of(obj);
+    const mark = agEl('div', 'pc-agent-mark');
+    mark.dataset.id = obj.id;
+    mark.classList.toggle('is-ghost', ghost && !done);
+    mark.classList.toggle('is-resolved', done);
+    mark.classList.toggle('is-glow', st.glow.has(obj.id));
+    mark.style.cssText = `left:${rect.x}px;top:${rect.y}px;` + (done ? '' : `width:${rect.w}px;height:${rect.h}px;`);
+    mark.appendChild(agEl('span', 'pc-agent-num', done ? '✓' : String(n)));
+    if (done) mark.title = `框 ${n} 已處理`;
+    if (talk) {
+      const bubble = bubbleEl(talk);
+      // 右邊放不下就放到框下方
+      bubble.classList.toggle('is-below', rect.x + rect.w + 250 > host.clientWidth);
+      mark.appendChild(bubble);
+    }
+    return mark;
+  }
+  function renderMarks() {
+    if (!ui) return;
+    ui.marks.replaceChildren(...boxes.map(markEl).filter(Boolean));
+    ui.marks.classList.toggle('show-resolved', st.showResolved);
+    const n = st.objects.filter((o) => st.resolved.has(o.id)).length;
+    ui.chip.textContent = n ? `✓ 已處理 ${n} 個（點我${st.showResolved ? '隱藏' : '顯示'}）` : '';
+  }
+
+  // ── 狀態列 ──────────────────────────────────────────────────────────────────
+  // 有沒回答的提問、或她有還沒送出的修改 → 輪到她，不管 server 寫什麼。
+  function currentStep() {
+    if (openAsk() || st.pending > 0) return 'draw';
+    return st.status?.state || 'draw';
+  }
+  function stepEl(step, i, current, currentIndex) {
+    const node = agEl('div', 'pc-agent-step');
+    node.dataset.s = step.s;
+    node.setAttribute('aria-label', step.title);
+    node.innerHTML = agIcon(step.path, 18);
+    node.classList.toggle('done', i < currentIndex);
+    if (step.s !== current) return node;
+    node.classList.add('on');
+    node.classList.toggle('you', step.s === 'draw' || step.s === 'look');
+    node.appendChild(agEl('span', 'pc-agent-step-label', step.label));
+    if (step.s !== 'work' || !st.status?.at) return node;
+    const age = Date.now() - st.status.at;
+    node.classList.toggle('stale', age > AGENT_STALE_MS);
+    node.appendChild(agEl('span', 'pc-agent-step-age', age < 60_000 ? '剛剛' : `${Math.floor(age / 60_000)} 分鐘前`));
+    return node;
+  }
+  function renderStatus() {
+    if (!ui) return;
+    const current = currentStep();
+    const currentIndex = AGENT_STEPS.findIndex((s) => s.s === current);
+    ui.status.classList.toggle('is-offline', st.offline);
+    ui.status.replaceChildren(...AGENT_STEPS.map((s, i) => stepEl(s, i, current, currentIndex)));
+    if (st.offline) ui.status.appendChild(agEl('span', 'pc-agent-offline', '連線中斷'));
+  }
+
+  function renderAll() {
+    renderPane();
+    renderList();
+    renderBadge();
+    renderStatus();
+    renderMarks();
+  }
+
+  return {
+    get enabled() { return st.enabled; },
+    isResolved: (id) => st.enabled && st.resolved.has(id),
+    assignNumber(obj, objects) { if (st.enabled) numbers.assign(obj, objects); },
+    // initDrawLayer 每次 render 後呼叫：boxes＝目前這頁畫得出位置的物件。
+    sync(snapshot) {
+      if (!st.enabled) return;
+      st.objects = snapshot.objects;
+      st.noteIds = new Set(snapshot.noteIds);
+      st.pending = snapshot.pending;
+      numbers.register(st.objects);
+      boxes = snapshot.boxes;
+      renderList();
+      renderStatus();
+      renderMarks();
+    },
+    setEntries(entries) {
+      if (!st.enabled) { st.enabled = true; build(); }
+      st.entries = [...(entries || [])].sort((a, b) => (a.seq || 0) - (b.seq || 0));
+      // AI 提問就自動打開一次；她關掉之後不再為同一題彈出來。
+      const ask = openAsk();
+      if (ask && !st.openedAsks.has(ask.id)) { st.openedAsks.add(ask.id); st.pane = 'ai'; openPanel(true); }
+      requestRender();
+      renderAll();
+    },
+    setResolved(ids) {
+      st.resolved = new Set(ids || []);
+      if (!st.enabled) return;
+      requestRender();
+      renderAll();
+    },
+    setStatus(status) {
+      st.offline = !!status?.offline;
+      if (!st.offline) st.status = status || null;
+      renderStatus();
+    },
+    setHandlers(handlers) { st.handlers = handlers || {}; },
+    // 工具列的送出鈕要帶她到「我的標注」。
+    showPane(pane) { st.pane = pane; if (ui) renderPane(); },
+    destroy() {
+      if (!ui) return;
+      clearInterval(timer);
+      window.removeEventListener('storage', onStorage);
+      Object.values(ui).forEach((node) => node.remove());
+      ui = null;
+    },
+  };
+}
+
+/**
  * draw/attachments — 註記卡附件：上限常數、純函式（可單測）與輸入狀態的附件列（DOM）。
  * 只有 initDrawLayer 收到 opts.uploadAttachment 時才會建附件列；沒傳就完全不出現（舊行為不變）。
  * 附件本身不進註記 doc，doc 只記 {name,type,size,url,path}——檔案由 consumer 的 uploadAttachment 存放。
@@ -3926,6 +4359,7 @@ function initDrawLayer(target, opts = {}) {
     const card = noteLayer.querySelector('.pc-note-card');
     if (!card) { unbindNoteOutsideClose(); return; }
     if (card.contains(e.target)) return; // 點在卡片本身 → 交回卡內各自 handler，不處理
+    if (e.target.closest && e.target.closest('.pc-agent-ui')) return; // AI 訊息紀錄的介面不算點外面
     if (e.target.closest && e.target.closest('.pc-att-lightbox')) return; // 縮圖大圖浮層（掛在 body）不算點外面，不然看圖會把卡存掉關掉
     if (activeNoteEditor) {
       const { ta, c, isEdit, tray } = activeNoteEditor;
@@ -3982,7 +4416,7 @@ function initDrawLayer(target, opts = {}) {
       // 有附件沒傳上去 → 也重開 VIEW 卡，在卡上說一聲「n 個附件沒存到」（留言本身照存）。
       if (isEdit || failed) openNoteCard(saved); else closeNoteCard();
       if (failed) showNoteCardNotice(saved.id, `${failed} 個附件沒存到`);
-      if (alsoSend) sendToAgent();
+      if (alsoSend) sendFromNoteCard();
     };
     send.onclick = () => submit(false);
     cancel.onclick = () => cancelNoteInput(body, c);
@@ -4112,7 +4546,7 @@ function initDrawLayer(target, opts = {}) {
     const rel = relWithin(tg);
     openNoteCard({ sel: tg.sel, objId: tg.objId, relX: rel.relX, relY: rel.relY, x: tg.pt.x, y: tg.pt.y, label: tg.label });
   });
-  const actions = { setMode, setTool, setBrush, setColor, setStrokeWidth, setFontSize, setHeads, act, eyedropper: openEyedropper, closeContext: closeContextMenu, send: () => sendToAgent(), openRecord: () => { state.recordOpen = true; renderRecordPanel(); }, collapse: () => collapseToolbar(), toggleNote: () => toggleNote(), toggleMove: () => toggleMove() };
+  const actions = { setMode, setTool, setBrush, setColor, setStrokeWidth, setFontSize, setHeads, act, eyedropper: openEyedropper, closeContext: closeContextMenu, send: () => sendToAgent(), openRecord: () => { state.recordOpen = true; agentLog.showPane('mine'); renderRecordPanel(); }, collapse: () => collapseToolbar(), toggleNote: () => toggleNote(), toggleMove: () => toggleMove() };
   const toolbar = buildToolbar(state, actions, opts);
   document.body.appendChild(toolbar);
   // 收合 FAB：off（放行）模式時工具列收起、改顯右下小圓鈕；點它展開工具列並進繪圖模式。
@@ -4192,6 +4626,24 @@ function initDrawLayer(target, opts = {}) {
   };
   document.body.appendChild(recordDrawer);
   document.body.appendChild(recordTab);
+  // AI 訊息紀錄（框號、紀錄分頁、框旁的話、狀態列）。consumer 呼叫 setAgentLog 之前不長任何 DOM。
+  const agentLog = createAgentLog({
+    host, drawer: recordDrawer, projectId: opts.projectId || 'default', storage: _storage,
+    openPanel: (open) => { state.recordOpen = open; renderRecordPanel(); },
+    requestRender: () => render(),
+  });
+  // 給 agentLog 的畫面快照。送出後收起的框標成 ghost：AI 提到它或標成已處理時才顯示。
+  function syncAgentLog() {
+    if (!agentLog.enabled) return;
+    const rect = coordRect();
+    const boxes = state.objects
+      .filter(o => onCurrentScreen(o) && !state.sendUnchecked[o.id] && (!o.hidden || isSent({ ...o, hidden: undefined })))
+      .map(o => ({ obj: o, ghost: !!o.hidden, rect: toPxBox(geomBBox(viewObject(o), resolveO), rect) }));
+    agentLog.sync({
+      objects: state.objects, noteIds: state.notes.map(n => n.id), boxes,
+      pending: checkedObjects().length + checkedDecisions().length + uncheckedUnsentNotes().length + uncheckedUnsentMoves().length,
+    });
+  }
 
   // ── 回饋匣（opt-in opts.feedbackBox / api.setFeedbackBox）：右下常駐「📮 送出回饋（N）」單鍵 ──
   //   N＝未送出的標註 + 已選未送出的決策 + 未送出的註記。按一下＝一次打包送出：
@@ -4251,11 +4703,7 @@ function initDrawLayer(target, opts = {}) {
       return;
     }
     // 標註/註記早已由 drawStore 自動落盤（畫/存的當下）→ 這裡標記已送出：離開未送清單、從畫布隱藏。
-    objs.forEach(o => { state.sentSigs[o.id] = annotationSig(o); });
-    decs.forEach(d => { state.sentSigs[d.id] = decisionSig(d); });
-    notes.forEach(nn => { state.sentSigs[nn.id] = noteSig(nn); });
-    moves.forEach(mm => { state.sentSigs[mm.id] = moveSig(mm); }); // 位移已由 drawStore 落盤 → 標記已送（離開未送清單，元件維持位移）
-    archiveObjects(objs); // 送出即收納：從畫布消失、留在標注紀錄（可還原）
+    markSent({ objs, decs, notes, moves });
     state.sentConfirmN = n;
     persistSentState(); // 修 bug：持久化「已送」→ 重整/重訂閱後不再把已送標註當未送畫回
     render(); // 隱藏已送標註（inflight 仍在 → renderFeedbackBox 不覆寫下方回執）
@@ -4279,7 +4727,7 @@ function initDrawLayer(target, opts = {}) {
   // 依目前 objects/selectedIds 重畫面板（render() 每次變動都會喚起 → 即時更新）。
   let _recRowSig = null; // 上次實際建出的列集合簽章 → 無變化不重建列 DOM
   function renderRecordPanel() {
-    recordTab.classList.toggle('show', !state.recordOpen);
+    recordTab.classList.toggle('show', !state.recordOpen && !agentLog.enabled);
     recordDrawer.classList.toggle('open', state.recordOpen);
     toolbar.classList.toggle('pc-draw-beside-record', state.recordOpen); // 工具列讓出抽屜的位置（見 styles.js）
     // 佇列＝畫的標注 + 在方案卡上做的「決定」，兩者都可勾選/送出/標已送。
@@ -4491,7 +4939,7 @@ function initDrawLayer(target, opts = {}) {
     return svg.contains(el) || toolbar.contains(el) || noteLayer.contains(el) || moveLayer.contains(el)
       || replyLayer.contains(el) || recordDrawer.contains(el) || recordTab.contains(el)
       || (contextMenu && contextMenu.contains(el)) || el.id === 'pc-draw-fab'
-      || (feedbackBox && feedbackBox.contains(el));
+      || (feedbackBox && feedbackBox.contains(el)) || !!el.closest?.('.pc-agent-ui');
   }
   function isMovableEl(el) {
     if (!el || el === document.body || el === document.documentElement) return false;
@@ -4792,6 +5240,7 @@ function initDrawLayer(target, opts = {}) {
       if (o !== state.draft && o.hidden) return; // 送出後收納 → 不畫在畫布（保留在標注紀錄，可還原）
       if (o !== state.draft && state.sendUnchecked[o.id]) return; // 標注紀錄取消勾選 → 從畫布隱藏（也不進送出截圖）
       if (o.id === state.editingId) return;       // 正在編輯的文字 → 隱藏原件，只留輸入框（不重疊兩個）
+      if (o !== state.draft && agentLog.isResolved(o.id)) return; // AI 標成已處理 → 原框收掉，改顯示綠勾
       const vo = viewObject(o); // arrow/line anchor → 解析後端點渲染
       if (vo.tool === 'comment') vo.seq = _commentSeqMap.get(o.id) ?? ++_commentSeqFallback; // [fix5] stable
       const node = renderObject(vo, rect, svg);
@@ -4813,6 +5262,7 @@ function initDrawLayer(target, opts = {}) {
     renderNotes();    // 元件註記 pin：隨元件 scroll/resize 重新定位
     renderMoves();    // 元件位移：把位移紀錄重放到真實元件（換頁/重載/scroll 皆重放，冪等）
     renderFeedbackBox(); // 回饋匣（若啟用）：更新「📮 送出回饋（N）」計數
+    syncAgentLog();
   }
 
   // ── AI 方案卡（reply 通道）：渲染 + 輪詢 + 回送選擇 ─────────────────────────────
@@ -4923,6 +5373,7 @@ function initDrawLayer(target, opts = {}) {
     if (cmd.type === 'create' && cmd.obj && cmd.obj.screenId == null && typeof opts.getScreenId === 'function') {
       cmd.obj.screenId = currentScreenId();
     }
+    if (cmd.type === 'create' && cmd.obj) agentLog.assignNumber(cmd.obj, state.objects);
     state.objects = applyCommand(state.objects, cmd);
     markTombstones(deletedIdsOf(cmd), true); // 刪除類 command → 記墓碑（create/update 為空集 → no-op）
     history.push(cmd);
@@ -4997,6 +5448,7 @@ function initDrawLayer(target, opts = {}) {
       if (doc.deleted) {
         const at = Number(doc.deletedAt) || Date.now();
         if (!state.tombstones[doc.id] || at > state.tombstones[doc.id]) state.tombstones[doc.id] = at;
+        bumpIdSeq([doc.id]);
         if (localObjIds.has(doc.id)) { state.objects = state.objects.filter(o => o.id !== doc.id); changed = true; }
         if (localNoteIds.has(doc.id)) { state.notes = state.notes.filter(n => n.id !== doc.id); changed = true; }
         if (localMoveIds.has(doc.id)) { const m = state.moves.find(x => x.id === doc.id); if (m) resetMoveOf(m.sel, querySelectorSafe(m.sel)); state.moves = state.moves.filter(x => x.id !== doc.id); changed = true; }
@@ -5039,7 +5491,7 @@ function initDrawLayer(target, opts = {}) {
   }
   // Firestore doc（含 updatedAt 等 metadata）→ 乾淨 DrawObject（丟掉非向量欄位）。
   function rehydrateDrawing(doc) {
-    const obj = makeDrawObject({ id: doc.id, tool: doc.tool, geom: doc.geom, style: doc.style, text: doc.text, screenId: doc.screenId, hidden: doc.hidden, archivedAt: doc.archivedAt });
+    const obj = makeDrawObject({ id: doc.id, tool: doc.tool, geom: doc.geom, style: doc.style, text: doc.text, screenId: doc.screenId, hidden: doc.hidden, archivedAt: doc.archivedAt, n: doc.n });
     if (doc.label != null) obj.label = doc.label;
     if (doc.anchor != null) obj.anchor = doc.anchor;
     if (doc.groupId != null) obj.groupId = doc.groupId;
@@ -5171,7 +5623,7 @@ function initDrawLayer(target, opts = {}) {
     for (let i = state.objects.length - 1; i >= 0; i--) {
       const o = state.objects[i];
       if (isSent(o)) continue; // 已送出隱藏 → 不可選
-      if (state.sendUnchecked[o.id]) continue; // 取消勾選隱藏 → 不可選
+      if (state.sendUnchecked[o.id] || agentLog.isResolved(o.id)) continue; // 取消勾選隱藏／已處理收掉 → 不可選
       const ends = (o.tool === 'arrow' || o.tool === 'line') ? resolveO(o) : null;
       const d = objHitDist(o, p, tol, ends);
       if (d === Infinity) continue;
@@ -5184,7 +5636,7 @@ function initDrawLayer(target, opts = {}) {
     // 第二輪：bbox 後援 → 點在大空白外框內也選得到（如鉛筆捲線內側、未重疊時）
     for (let i = state.objects.length - 1; i >= 0; i--) {
       const o = state.objects[i];
-      if (isSent(o)) continue; // 已送出隱藏 → 不可選
+      if (isSent(o) || agentLog.isResolved(o.id)) continue; // 已送出隱藏／已處理收掉 → 不可選
       const b = geomBBox(o, resolveO);
       if (p.x >= b.x - tol && p.x <= b.x + b.w + tol && p.y >= b.y - tol && p.y <= b.y + b.h + tol) return o;
     }
@@ -5463,6 +5915,7 @@ function initDrawLayer(target, opts = {}) {
   // 截圖要排除的 overlay chrome（工具列/抽屜/方案卡/選單/編輯框）＋未勾選送出的標注（讓截圖=送出內容一致）。
   function isCaptureExcluded(el) {
     if (!el || !el.classList) return false;
+    if (el.classList.contains('pc-agent-ui')) return true; // AI 訊息紀錄的介面不入鏡
     if (el.classList.contains('pc-draw-toolbar') || el.classList.contains('pc-draw-reply-layer')
       || el.classList.contains('pc-draw-rec-tab') || el.classList.contains('pc-draw-text-input')
       || el.id === 'pc-draw-rec-drawer' || el.id === 'pc-draw-context') return true;
@@ -5554,6 +6007,24 @@ function initDrawLayer(target, opts = {}) {
     return payload;
   }
 
+  // 這批送出成功後的記帳：標成已送（離開未送清單；位移的元件維持位移），框送出即收納（可還原）。
+  function markSent({ objs, decs, notes, moves }) {
+    objs.forEach(o => { state.sentSigs[o.id] = annotationSig(o); });
+    decs.forEach(d => { state.sentSigs[d.id] = decisionSig(d); });
+    notes.forEach(nn => { state.sentSigs[nn.id] = noteSig(nn); });
+    moves.forEach(mm => { state.sentSigs[mm.id] = moveSig(mm); });
+    archiveObjects(objs);
+  }
+  // 註記卡 ⌘Enter。有 AI 訊息紀錄時要記帳，不然狀態列一直以為她還沒送；其他 consumer 維持只送不記。
+  async function sendFromNoteCard() {
+    const batch = { objs: checkedObjects(), decs: checkedDecisions(), notes: uncheckedUnsentNotes(), moves: uncheckedUnsentMoves() };
+    const result = await sendToAgent();
+    if (!agentLog.enabled || !result.sent) return;
+    markSent(batch);
+    persistSentState();
+    render();
+  }
+
   // 抽屜 footer「送給 AI（N）」按鈕處理：防重複送出、顯示中間/成功/失敗狀態。
   async function handleDrawerSend() {
     const sendBtn = recordDrawer.querySelector('.pc-draw-rec-send-btn');
@@ -5575,11 +6046,7 @@ function initDrawLayer(target, opts = {}) {
       // 記下這批「實際送出」的標注＋決定簽章 → 面板那幾列標「已送」（改動後簽章變、自動回「未送」）。
       // 註記用 uncheckedUnsentNotes 擷取的那批：隱藏者沒被送出 → 不能蓋 sentSig，
       // 否則 noteSig 不含 hidden，取消隱藏後簽章不變、它永遠回不到送出集合。
-      objs.forEach(o => { state.sentSigs[o.id] = annotationSig(o); });
-      decs.forEach(d => { state.sentSigs[d.id] = decisionSig(d); });
-      notes.forEach(nn => { state.sentSigs[nn.id] = noteSig(nn); });
-      moves.forEach(mm => { state.sentSigs[mm.id] = moveSig(mm); }); // 位移標記已送（元件維持位移，離開未送清單）
-      archiveObjects(objs); // 送出即收納：從畫布消失、留在標注紀錄（可還原）
+      markSent({ objs, decs, notes, moves });
       state.sentConfirmN = n; // outbox 清空清單後，footer 靠此維持「✅ 已送出（N 筆）」確認
       persistSentState(); // 修 bug：持久化「已送」→ 重整/重訂閱後不再把已送標注當未送畫回
       render(); // 立刻更新：畫布隱藏已送標注 + 各列「已送」標記（inflight 仍在 → 不蓋按鈕狀態文字）
@@ -5891,6 +6358,7 @@ function initDrawLayer(target, opts = {}) {
           ...state.objects.map(o => o.groupId).filter(Boolean),
           ...state.notes.map(n => n.id),
           ...state.moves.map(m => m.id),
+          ...Object.keys(state.tombstones),
         ]);
       }
     } catch (_) { /* localStorage 失敗 / JSON 損毀 → 從空白開始 */ }
@@ -5929,6 +6397,11 @@ function initDrawLayer(target, opts = {}) {
     buildExport: exportPayload,            // 結構化 JSON（selector + text + geom）
     capturePng,                            // async → PNG dataURL
     isExcludedFromCapture: el => isCaptureExcluded(el), // 測試用：某元素是否被排除出送出截圖
+    // AI 訊息紀錄（見 draw/agent-log.js）。第一次 setAgentLog 才啟用。
+    setAgentLog: entries => agentLog.setEntries(entries),
+    setResolved: ids => agentLog.setResolved(ids),
+    setAgentStatus: status => agentLog.setStatus(status),
+    setAgentLogHandlers: handlers => agentLog.setHandlers(handlers),
     sendToAgent,                           // async (opts?) → {json, png, sent}；回 payload
     setExportEndpoint: url => { state.exportEndpoint = url; },
     getAnnotationRows: () => annotationRows(state.objects, state.sentSigs), // P6 面板 row 資料（純函式包裝）
@@ -6008,6 +6481,7 @@ function initDrawLayer(target, opts = {}) {
     destroy: () => {
       stopLive(); // Batch 4：拆掉 live reposition 監聽/rAF/ResizeObserver
       replyPolling = false; // 停掉 AI 方案卡輪詢
+      agentLog.destroy();
       [...moveOrigTransform.keys()].forEach(sel => { resetMoveOf(sel, querySelectorSafe(sel)); }); // 還原被拖過的真實元件 transform
       svg.remove(); toolbar.remove(); contextMenu.remove(); replyLayer.remove();
       closeAllNoteCards(); // 先走拆卡出口（釋放附件預覽）
@@ -6084,7 +6558,7 @@ function resolveDrawStore(persist) {
 
 // Build stamp: build.py rewrites this to the git short SHA when it bundles
 // dist/pc.js. Stays 'dev' when index.js is imported directly from source.
-export const PC_VERSION = 'faaf064';
+export const PC_VERSION = 'd3a3430';
 
 // ─── Firebase SDK (ESM, gstatic CDN) ────────────────────────────────────────
 const FB_VER = '12.13.0';
