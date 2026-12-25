@@ -172,6 +172,8 @@ export function createNoteModule({
         const thread = row.nextElementSibling;
         if (thread?.classList.contains('open')) {
           renderNoteThread(thread, tag, text);
+        } else if (thread?.classList.contains('pc-note-thread')) {
+          thread.replaceChildren(); // 收合的不留舊內容，打開時會重畫
         }
       }
     });

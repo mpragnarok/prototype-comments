@@ -1,4 +1,4 @@
-/* pc.js 4d07dd6 2026-12-25T05:47:04Z */
+/* pc.js d3a3430 2026-12-25T09:31:07Z */
 const STYLES = `
 /* ── prototype-comments ──────────────────────────── */
 
@@ -923,6 +923,8 @@ function createNoteModule({
         const thread = row.nextElementSibling;
         if (thread?.classList.contains('open')) {
           renderNoteThread(thread, tag, text);
+        } else if (thread?.classList.contains('pc-note-thread')) {
+          thread.replaceChildren(); // 收合的不留舊內容，打開時會重畫
         }
       }
     });
@@ -6556,7 +6558,7 @@ function resolveDrawStore(persist) {
 
 // Build stamp: build.py rewrites this to the git short SHA when it bundles
 // dist/pc.js. Stays 'dev' when index.js is imported directly from source.
-export const PC_VERSION = '4d07dd6';
+export const PC_VERSION = 'd3a3430';
 
 // ─── Firebase SDK (ESM, gstatic CDN) ────────────────────────────────────────
 const FB_VER = '12.13.0';
@@ -7275,7 +7277,12 @@ export async function initPrototypeComments(opts = {}) {
       pop = el('div', 'pc-mention-pop');
       matches.forEach(p => {
         const opt = el('button', 'pc-mention-opt');
-        opt.innerHTML = (p.photo ? `<img src="${p.photo}" alt="">` : '<span class="pc-mention-ph"></span>') + `<span>${escapeHtml(p.name)}</span>`;
+        // authorPhoto 是寫入者自填的，不能拼進 HTML 字串。
+        const avatar = el(p.photo ? 'img' : 'span', p.photo ? '' : 'pc-mention-ph');
+        if (p.photo) { avatar.src = p.photo; avatar.alt = ''; }
+        const name = el('span', '');
+        name.textContent = p.name;
+        opt.append(avatar, name);
         opt.onmousedown = (e) => {
           e.preventDefault();
           const start = pos - m[0].length;
@@ -7385,7 +7392,10 @@ export async function initPrototypeComments(opts = {}) {
       if (!users.length) return;
       const chip = el('button', 'pc-reaction-chip');
       if (myUid && users.some(u => u.uid === myUid)) chip.classList.add('mine');
-      chip.innerHTML = emoji + ' <span>' + users.length + '</span>';
+      // emoji 是資料庫欄位名，任何登入者都寫得進去，只能當文字放。
+      const count = el('span', '');
+      count.textContent = users.length;
+      chip.append(emoji + ' ', count);
       chip.title = users.map(u => u.name).join(', ');   // 原生 tooltip fallback
       if (onReact && myUid) bindReactionChip(chip, c, emoji, users, onReact);
       wrap.appendChild(chip);
@@ -7438,13 +7448,16 @@ export async function initPrototypeComments(opts = {}) {
 
     // Resolve / Unresolve toggle (root comments only) — D1: root 可 resolve 也可 unresolve
     if (isRootComment && onResolve) {
-      const resolveBtn = el('button', 'pc-ci-action resolve');
-      resolveBtn.textContent = c.resolved ? '↩ 取消解決' : '✓ Resolve';
-      resolveBtn.onclick = async () => {
-        await onResolve(!c.resolved);
-        if (onUpdated) onUpdated();
-      };
-      acts.appendChild(resolveBtn);
+      // 訪客只能看：沒登入按了也寫不進去，不給按鈕。
+      if (currentUser) {
+        const resolveBtn = el('button', 'pc-ci-action resolve');
+        resolveBtn.textContent = c.resolved ? '↩ 取消解決' : '✓ Resolve';
+        resolveBtn.onclick = async () => {
+          await onResolve(!c.resolved);
+          if (onUpdated) onUpdated();
+        };
+        acts.appendChild(resolveBtn);
+      }
       if (c.resolved && c.resolvedBy) {
         const by = el('span', 'pc-ci-resolved-by');
         by.textContent = `由 ${c.resolvedBy} 解決`;
@@ -8197,7 +8210,14 @@ export async function initPrototypeComments(opts = {}) {
       comments    = [];
       allComments = [];
       closePanel();
+      // 已經畫出來的留言也要清掉：規則不准匿名讀時，不會有下一次 snapshot 來蓋掉它。
+      closeAllPopovers();
+      document.querySelectorAll('.pc-reaction-users, .pc-mention-pop').forEach(e => { e.remove(); });
+      if (panel.el) panel.el.replaceChildren();
+      noteModule.refresh({ updateThreads: true });
       renderAnnotations();
+      // 有分享連結就能看：沒登入也要訂閱。規則不准匿名讀的專案會走 onError，畫面維持空白。
+      subscribe();
     }
   });
 
