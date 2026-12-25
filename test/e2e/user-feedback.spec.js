@@ -167,6 +167,39 @@ async function main() {
     await page.close();
   });
 
+  await test('稱呼超過 50 字、page 超過 200 字時截到規則上限再送', async () => {
+    // firestore.rules：reporter ≤ 50、page ≤ 200；超過整筆被拒，使用者永遠送不出去。
+    const page = await openHarness(browser, base, '?longpage=1');
+    await pickElement(page, '#host-btn');
+    await fillAndSend(page, { note: '名字很長', name: '長'.repeat(80) });
+    await page.waitForFunction(() => window.__docs().length === 1);
+    const [doc] = await page.evaluate(() => window.__docs());
+    assert(doc.reporter.length === 50, `稱呼應截成 50 字，實際 ${doc.reporter.length}`);
+    assert(doc.page.length === 200, `page 應截成 200 字，實際 ${doc.page.length}`);
+    await page.close();
+  });
+
+  await test('被規則擋掉（permission-denied）時訊息不說網路不穩', async () => {
+    const page = await openHarness(browser, base, '?deny=1');
+    await pickElement(page, '#host-btn');
+    await fillAndSend(page, { note: '會被擋' });
+    await page.waitForSelector('.uf-error');
+    const msg = await page.textContent('.uf-error');
+    assert(!msg.includes('網路不穩'), `不該說網路不穩：${msg}`);
+    assert(msg.includes('規則'), `應提到被規則擋下：${msg}`);
+    await page.close();
+  });
+
+  await test('一般失敗（網路問題）仍說網路不穩', async () => {
+    const page = await openHarness(browser, base, '?offline=1');
+    await pickElement(page, '#host-btn');
+    await fillAndSend(page, { note: '斷線' });
+    await page.waitForSelector('.uf-error');
+    const msg = await page.textContent('.uf-error');
+    assert(msg.includes('網路不穩'), `實際：${msg}`);
+    await page.close();
+  });
+
   await test('送出後面板關閉並顯示回執', async () => {
     const page = await openHarness(browser, base);
     await pickElement(page, '#host-btn');
