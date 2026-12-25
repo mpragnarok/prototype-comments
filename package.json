@@ -38,7 +38,7 @@
     "test": "npm run test:e2e && npm run test:visual",
     "test:e2e:userfeedback": "node test/e2e/user-feedback.spec.js",
     "test:e2e:releases": "node test/e2e/release-notes.spec.js",
-    "test:feedbackkit": "node --test feedback-kit/test/capture.spec.mjs feedback-kit/test/adapters.spec.mjs feedback-kit/test/releases.spec.mjs && node feedback-kit/test/flow.jsdom.mjs && node feedback-kit/test/privacy.jsdom.mjs && node feedback-kit/test/placement.jsdom.mjs && node feedback-kit/test/dashboard.jsdom.mjs && node feedback-kit/test/app.jsdom.mjs"
+    "test:feedbackkit": "node --test feedback-kit/test/capture.spec.mjs feedback-kit/test/adapters.spec.mjs feedback-kit/test/releases.spec.mjs feedback-kit/test/release-draft.spec.mjs && node feedback-kit/test/flow.jsdom.mjs && node feedback-kit/test/privacy.jsdom.mjs && node feedback-kit/test/placement.jsdom.mjs && node feedback-kit/test/dashboard.jsdom.mjs && node feedback-kit/test/app.jsdom.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.2",

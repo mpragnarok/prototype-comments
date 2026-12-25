@@ -129,6 +129,7 @@ initReleaseNotes({
 ```
 
 寫公告在檢視頁的「公告」。怎麼寫、權限、參數、限制見 [docs/releases.md](docs/releases.md)，示範頁 `demo/releases.html`。
+也可以[讓 AI 寫草稿](docs/releases.md#讓-ai-寫草稿)，人看過再發布。
 
 ## 第一次設定（Firebase）
 
@@ -185,6 +186,7 @@ npm run test:feedbackkit
 #  dashboard.jsdom.mjs  列表、篩選、改狀態、回饋裡的 HTML 只當字
 #  app.jsdom.mjs        檢視頁：設定 → 登入 → 建產品 → 加管理員
 #  releases.spec.mjs    公告：文字格式、長度檢查
+#  release-draft.spec.mjs  存草稿的指令：只寫草稿、不覆蓋、敏感內容擋下（假伺服器，不連外）
 npm run test:e2e:releases
 #  上版公告整條流程，真的瀏覽器
 ```
