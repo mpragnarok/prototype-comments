@@ -18,7 +18,7 @@ export function stylesFor(accent = '#2b2d7c') {
   box-shadow:0 2px 10px rgba(20,22,60,.22);cursor:pointer;opacity:.92}
 .fbk-fab:hover{opacity:1}
 .fbk-fab:focus-visible,.fbk-btn:focus-visible,.fbk-chip:focus-visible{outline:3px solid ${accent}55;outline-offset:2px}
-body.fbk-picking .fbk-fab,body.fbk-picking .fbk-tab{display:none}
+body.fbk-picking .fbk-fab,body.fbk-picking .fbk-tab,body.fbk-writing .fbk-fab,body.fbk-writing .fbk-tab{display:none}
 .fbk-tab{position:fixed;z-index:${Z + 900};writing-mode:vertical-rl;min-width:30px;padding:12px 7px;border:0;
   background:${accent};color:#fff;font:600 13px/1 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif;letter-spacing:2px;
   box-shadow:0 2px 10px rgba(20,22,60,.18);cursor:pointer;opacity:.8;transform:translate(var(--fbk-tx,0),var(--fbk-ty,0))}
@@ -32,12 +32,16 @@ body.fbk-picking .fbk-fab,body.fbk-picking .fbk-tab{display:none}
 body.fbk-picking .fbk-shield{display:block}
 .fbk-hover{position:fixed;z-index:${Z + 1};pointer-events:none;border:2px solid ${accent};border-radius:4px;
   background:${accent}12;display:none}
-.fbk-bar{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:${Z + 2};display:none;align-items:center;gap:10px;
+/* left:50% 加 translateX 置中時，沒給寬度的話瀏覽器只肯給它半個畫面寬（從 50% 到右邊），
+   手機上字就被擠成一字一行。所以寬度照內容（max-content），最多到畫面寬減 24px；
+   還是放不下時按鈕換到第二行靠右，字留在第一行。 */
+.fbk-bar{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top, 0px));transform:translateX(-50%);z-index:${Z + 2};display:none;align-items:center;
+  flex-wrap:wrap;justify-content:flex-end;gap:6px 10px;width:max-content;
   max-width:calc(100vw - 24px);padding:8px 8px 8px 16px;border-radius:22px;background:#fff;color:#1d1f3d;
   border:1px solid #dcdce6;box-shadow:0 4px 18px rgba(20,22,60,.16);
   font:500 14px/1.4 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif}
 body.fbk-picking .fbk-bar{display:flex}
-.fbk-bar span{flex:1;min-width:0}
+.fbk-bar span{flex:1 1 9em;min-width:9em}
 .fbk-btn{min-height:36px;padding:0 14px;border-radius:18px;border:1px solid #d4d4df;background:#fff;color:#1d1f3d;
   font-family:inherit;font-size:13.5px;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap}
 .fbk-btn.primary{background:${accent};border-color:${accent};color:#fff}
@@ -69,7 +73,9 @@ body.fbk-picking .fbk-bar{display:flex}
 .fbk-note ul{margin:6px 0 0;padding-left:18px}
 .fbk-err{margin:10px 0 0;padding:8px 10px;border-radius:8px;background:#fbeaea;color:#a12d2d;font-size:13.5px}
 .fbk-row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+/* 跟提示列同一個原因：置中的固定元素要自己給寬度，不然手機上只剩半個畫面寬 */
 .fbk-toast{position:fixed;left:50%;bottom:var(--fbk-toast-bottom,72px);transform:translateX(-50%);z-index:${Z + 4};padding:10px 16px;border-radius:20px;
+  width:max-content;text-align:center;
   background:#1d1f3d;color:#fff;font:500 14px/1.4 system-ui,-apple-system,"PingFang TC",sans-serif;max-width:calc(100vw - 32px)}
 @media (prefers-reduced-motion:no-preference){.fbk-hover{transition:all .06s}}
 `;
@@ -223,9 +229,11 @@ export function mountUI({ label, accent, placement: placementOpts }) {
     shotToggle.checked = true;
     for (const c of chips.children) c.setAttribute('aria-pressed', 'false');
     sheet.classList.add('show');
+    // 面板開著時把按鈕藏起來：側邊標籤的層級比面板高，手機上會蓋住輸入框
+    document.body.classList.add('fbk-writing');
     setTimeout(() => ta.focus(), 30);
   }
-  function closeSheet() { sheet.classList.remove('show'); }
+  function closeSheet() { sheet.classList.remove('show'); document.body.classList.remove('fbk-writing'); }
   ta.addEventListener('input', () => { send.disabled = !ta.value.trim(); });
 
   return {
@@ -233,6 +241,7 @@ export function mountUI({ label, accent, placement: placementOpts }) {
     toast, placeHover, selectedKind, setShot, openSheet, closeSheet,
     destroy() {
       for (const n of [style, fab, shield, hover, bar, sheet]) n.remove();
+      document.body.classList.remove('fbk-writing');
       document.querySelector('.fbk-toast')?.remove();
       document.documentElement.style.removeProperty('--fbk-toast-bottom');
     },

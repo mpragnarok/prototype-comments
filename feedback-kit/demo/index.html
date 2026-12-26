@@ -119,7 +119,12 @@ body.inbox .fbk-fab{display:none}
   document.getElementById('export').onclick = () => { setTimeout(() => { throw new Error('匯出失敗：找不到範本 export-template.xlsx'); }); };
   drawRows();
 
-  initFeedbackKit({ projectId: 'demo', store: { type: 'local' }, appVersion: 'demo' });
+  // ?launcher=tab&position=right 可以試別的按鈕位置（phone-widths.html 用它模擬手機）
+  const qs = new URLSearchParams(location.search);
+  window.feedbackKitDemo = initFeedbackKit({
+    projectId: 'demo', store: { type: 'local' }, appVersion: 'demo',
+    launcher: qs.get('launcher') || undefined, position: qs.get('position') || undefined,
+  });
 
   // 回饋檢視頁（讀同一個瀏覽器裡的示範資料）
   document.head.append(Object.assign(document.createElement('style'), { textContent: STYLES }));

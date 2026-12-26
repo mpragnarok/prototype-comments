@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>回饋掛件：手機寬度檢查</title>
+<style>
+  body{margin:0;padding:16px;background:#f4f4f7;color:#1d1f3d;font:14px/1.5 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif}
+  h1{font-size:17px;margin:0 0 4px}
+  p{margin:0 0 12px;color:#5b5d78}
+  .ctl{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+  .ctl button{min-height:34px;padding:0 14px;border:1px solid #d4d4df;border-radius:17px;background:#fff;font:inherit;cursor:pointer}
+  .ctl button[aria-pressed=true]{background:#2b2d7c;border-color:#2b2d7c;color:#fff}
+  .row{display:flex;gap:16px;align-items:flex-start;overflow-x:auto}
+  figure{margin:0}
+  figcaption{font-size:12px;color:#5b5d78;margin-bottom:4px}
+  iframe{display:block;border:1px solid #d4d4df;border-radius:12px;background:#fff;height:560px}
+</style>
+</head>
+<body>
+<h1>回饋掛件在手機寬度下的樣子</h1>
+<p>三個框是 320、375、390 px 寬的手機畫面，裡面是示範頁（假資料）。按下面的按鈕，三個框一起切到同一個狀態。</p>
+<div class="ctl" id="ctl">
+  <button type="button" data-state="idle" aria-pressed="true">平常</button>
+  <button type="button" data-state="pick">點選位置</button>
+  <button type="button" data-state="sheet">填寫面板</button>
+  <button type="button" data-state="toast">送出後的提示</button>
+</div>
+<div class="row" id="row"></div>
+<script type="module">
+const widths = [320, 375, 390];
+const row = document.getElementById('row');
+const frames = widths.map((w) => {
+  const fig = document.createElement('figure');
+  const cap = document.createElement('figcaption');
+  cap.textContent = `${w} px`;
+  const f = document.createElement('iframe');
+  f.style.width = `${w}px`;
+  f.src = 'index.html?launcher=tab&position=right';
+  f.title = `${w} px 寬的示範頁`;
+  fig.append(cap, f);
+  row.append(fig);
+  return f;
+});
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function kitOf(f) {
+  for (let i = 0; i < 100 && !f.contentWindow?.feedbackKitDemo; i++) await wait(50);
+  return f.contentWindow.feedbackKitDemo;
+}
+async function reset(f) {
+  f.contentWindow.location.reload();
+  await new Promise((r) => f.addEventListener('load', r, { once: true }));
+  return kitOf(f);
+}
+async function show(state) {
+  for (const b of document.querySelectorAll('#ctl button')) b.setAttribute('aria-pressed', String(b.dataset.state === state));
+  await Promise.all(frames.map(async (f) => {
+    const kit = await reset(f);
+    const doc = f.contentDocument;
+    if (state === 'pick') kit.open();
+    if (state === 'sheet') kit.openWithoutTarget();
+    if (state === 'toast') {
+      kit.openWithoutTarget();
+      const ta = doc.getElementById('fbk-body');
+      ta.value = '這裡想多一個篩選';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      doc.getElementById('fbk-shot-on').checked = false;
+      for (let i = 0; i < 40 && doc.querySelector('.fbk-row .primary').disabled; i++) await wait(50);
+      doc.querySelector('.fbk-row .primary').click();
+    }
+  }));
+}
+document.getElementById('ctl').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-state]');
+  if (b) show(b.dataset.state);
+});
+const first = new URLSearchParams(location.search).get('state');
+if (first) show(first);
+</script>
+</body>
+</html>
