@@ -98,3 +98,17 @@ console.log('placement ok');
   assert.ok(called, '傳模組物件時直接用它，不去 import 網址');
   console.log('screenshot lib object ok');
 }
+
+// 手機上「點一下你想回饋的地方」被擠成一字一行（2026-12-26 iPhone 回報）：
+// 置中的固定元素要自己給寬度，放不下時按鈕換行
+{
+  const { stylesFor } = await import('../src/ui.js');
+  const css = stylesFor();
+  const rule = (sel) => css.match(new RegExp(`\\${sel}\\{([^}]*)\\}`))?.[1] || '';
+  const bar = rule('.fbk-bar');
+  assert.ok(bar.includes('width:max-content'), '提示列寬度照內容，不被縮成半個畫面');
+  assert.ok(bar.includes('flex-wrap:wrap'), '放不下時按鈕換到第二行');
+  assert.ok(/min-width:9em/.test(rule('.fbk-bar span')), '字至少留 9 個字寬，不會一字一行');
+  assert.ok(rule('.fbk-toast').includes('width:max-content'), '送出提示同樣要給寬度');
+  console.log('mobile bar css ok');
+}
