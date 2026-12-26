@@ -18,7 +18,7 @@ export function stylesFor(accent = '#2b2d7c') {
   box-shadow:0 2px 10px rgba(20,22,60,.22);cursor:pointer;opacity:.92}
 .fbk-fab:hover{opacity:1}
 .fbk-fab:focus-visible,.fbk-btn:focus-visible,.fbk-chip:focus-visible{outline:3px solid ${accent}55;outline-offset:2px}
-body.fbk-picking .fbk-fab,body.fbk-picking .fbk-tab{display:none}
+body.fbk-picking .fbk-fab,body.fbk-picking .fbk-tab,body.fbk-writing .fbk-fab,body.fbk-writing .fbk-tab{display:none}
 .fbk-tab{position:fixed;z-index:${Z + 900};writing-mode:vertical-rl;min-width:30px;padding:12px 7px;border:0;
   background:${accent};color:#fff;font:600 13px/1 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif;letter-spacing:2px;
   box-shadow:0 2px 10px rgba(20,22,60,.18);cursor:pointer;opacity:.8;transform:translate(var(--fbk-tx,0),var(--fbk-ty,0))}
@@ -229,9 +229,11 @@ export function mountUI({ label, accent, placement: placementOpts }) {
     shotToggle.checked = true;
     for (const c of chips.children) c.setAttribute('aria-pressed', 'false');
     sheet.classList.add('show');
+    // 面板開著時把按鈕藏起來：側邊標籤的層級比面板高，手機上會蓋住輸入框
+    document.body.classList.add('fbk-writing');
     setTimeout(() => ta.focus(), 30);
   }
-  function closeSheet() { sheet.classList.remove('show'); }
+  function closeSheet() { sheet.classList.remove('show'); document.body.classList.remove('fbk-writing'); }
   ta.addEventListener('input', () => { send.disabled = !ta.value.trim(); });
 
   return {
@@ -239,6 +241,7 @@ export function mountUI({ label, accent, placement: placementOpts }) {
     toast, placeHover, selectedKind, setShot, openSheet, closeSheet,
     destroy() {
       for (const n of [style, fab, shield, hover, bar, sheet]) n.remove();
+      document.body.classList.remove('fbk-writing');
       document.querySelector('.fbk-toast')?.remove();
       document.documentElement.style.removeProperty('--fbk-toast-bottom');
     },

@@ -112,3 +112,17 @@ console.log('placement ok');
   assert.ok(rule('.fbk-toast').includes('width:max-content'), '送出提示同樣要給寬度');
   console.log('mobile bar css ok');
 }
+
+// 填寫面板開著時，側邊標籤不能蓋在面板上
+{
+  document.body.innerHTML = '<main>x</main>';
+  const kit = initFeedbackKit({ ...base, launcher: 'tab', position: 'right' });
+  kit.openWithoutTarget();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(document.body.classList.contains('fbk-writing'), '面板開著時把按鈕藏起來');
+  document.querySelector('.fbk-sheet .fbk-btn:not(.fbk-primary)')?.click();
+  await new Promise((r) => setTimeout(r, 20));
+  kit.destroy?.();
+  assert.ok(!document.body.classList.contains('fbk-writing'), '關掉或拆掉後按鈕回來');
+  console.log('sheet hides launcher ok');
+}
