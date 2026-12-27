@@ -163,6 +163,15 @@ initReleaseNotes({
 Supabase 一樣：執行 `backends/supabase.sql`、在 Authentication → URL Configuration 把檢視頁網址加進
 Redirect URLs，然後到檢視頁建產品。
 
+### 換到手機或另一台裝置
+
+連線設定存在各個瀏覽器裡。不用重貼：在已經設定好的檢視頁按「帶到手機」，用手機掃 QR code 或打開複製的連結，
+設定就會帶入，只剩登入。那台裝置已經有另一組設定時會先問要不要換；「自己的 API」要貼 token，一律先問。
+
+連結把設定放在網址的 `#` 後面，不會送到伺服器，打開後就從網址列拿掉。裡面只有公開的識別碼，不含 token；
+Supabase 的 service_role／secret key，或夾帶帳密、參數的 API 網址，不會產生連結。
+拿到連結的人一樣要用管理員帳號登入才看得到回饋，所以規則一定要部署。
+
 ## 部署檢視頁（Cloudflare Pages）
 
 檢視頁是靜態檔案，放在獨立的網域，大家共用一個；用的人不必在自己的網站加頁面。
@@ -202,10 +211,13 @@ npm run test:feedbackkit
 #  placement.jsdom.mjs  按鈕位置、側邊小標籤（手機第一下拉出來）、不放按鈕改由網頁呼叫 open()
 #  dashboard.jsdom.mjs  列表、篩選、改狀態、回饋裡的 HTML 只當字
 #  app.jsdom.mjs        檢視頁：設定 → 登入 → 建產品 → 加管理員
+#  setup-link.spec.mjs  帶到手機：設定和連結互轉、密鑰不放進連結
 #  releases.spec.mjs    公告：文字格式、長度檢查
 #  release-draft.spec.mjs  存草稿的指令：只寫草稿、不覆蓋、敏感內容擋下（假伺服器，不連外）
 npm run test:e2e:releases
 #  上版公告整條流程，真的瀏覽器
+npm run test:e2e:setuplink
+#  帶到手機：QR code 截圖解碼、手機帶入設定、換設定前先問
 ```
 
 截圖要在真的瀏覽器裡才拍得出來，jsdom 只測得到「拍不到時照常送出」與遮蔽邏輯。

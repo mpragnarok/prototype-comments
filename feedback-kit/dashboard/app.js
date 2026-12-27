@@ -4,9 +4,11 @@
  * 不寫死任何一家資料庫：第一次打開先選接哪一種、填連線設定，這個瀏覽器會記住。
  * 資料是從瀏覽器直接連你自己的資料庫，不經過任何第三方。
  * 網址可以帶 ?project=產品代號 預先填好產品。
+ * 「帶到手機」把設定做成連結和 QR code，另一台裝置打開就帶入，見 ./setup-link.js。
  */
 import { STYLES, renderDashboard } from './view.js';
 import { RELEASE_STYLES, renderReleases } from './releases.js';
+import { hasSetupLink, makeSetupLink, qrSvg, readSetupLink, sameSettings, targetOf } from './setup-link.js';
 import { createAdapter } from '../src/adapters/index.js';
 
 const SETTINGS_KEY = 'fbk-dashboard:settings';
@@ -66,7 +68,7 @@ export function readSetup({ projectId, type, firebaseText, sbUrl, sbKey, apiUrl 
   return { error: '先選一種資料庫。' };
 }
 
-export function boot(app, { adapterFactory = createAdapter, storage = globalThis.localStorage, search = location.search } = {}) {
+export function boot(app, { adapterFactory = createAdapter, storage = globalThis.localStorage, search = location.search, href = location.href } = {}) {
   document.head.append(Object.assign(document.createElement('style'), { textContent: STYLES + RELEASE_STYLES }));
   const loadSettings = () => { try { return JSON.parse(storage.getItem(SETTINGS_KEY) || 'null'); } catch { return null; } };
   const saveSettings = (s) => { try { storage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* 私密模式：這次有效就好 */ } };
@@ -109,6 +111,65 @@ export function boot(app, { adapterFactory = createAdapter, storage = globalThis
       ...Object.values(groups), err, h('div', { class: 'row' }, save)));
   }
 
+  const phoneButton = (settings, cls) => h('button', { class: cls, type: 'button', 'data-phone': true, text: '帶到手機', onclick: () => phoneDialog(settings) });
+
+  async function phoneDialog(settings) {
+    const link = makeSetupLink(settings, href);
+    const dlg = h('dialog', { class: 'gate phone', 'aria-labelledby': 'phone-title', onclose: () => dlg.remove() });
+    const close = h('button', { class: 'btn', type: 'button', text: '關閉', onclick: () => dlg.close() });
+    const title = h('h1', { id: 'phone-title', text: '帶到手機' });
+    if (link.error) {
+      dlg.append(title, h('p', { class: 'err', text: link.error }), h('div', { class: 'row' }, close));
+    } else {
+      const qr = h('div', { class: 'qr' });
+      const url = h('input', { id: 'phone-url', value: link.url, readonly: true, hidden: true, 'aria-label': '連結' });
+      const status = h('p', { class: 'ok', role: 'status' });
+      const copy = h('button', { class: 'btn primary', type: 'button', id: 'phone-copy', text: '複製連結', onclick: async () => {
+        try { await navigator.clipboard.writeText(link.url); status.textContent = '複製好了。'; }
+        catch { url.hidden = false; url.select(); status.textContent = '瀏覽器不讓我複製，請自己複製上面這段。'; }
+      } });
+      const local = /^(localhost|127\.|\[::1\])/.test(new URL(link.url).hostname);
+      dlg.append(title,
+        h('p', { text: '用手機相機掃描，設定會自動帶入，再登入就能看回饋。' }),
+        local ? h('p', { class: 'err', text: '你現在開的是本機網址，手機連不到。請從正式的檢視頁產生。' }) : '',
+        qr, url, status, h('div', { class: 'row' }, copy, close),
+        h('p', { class: 'hint', text: '連結裡只有連線設定，沒有密碼或登入狀態。請用 Safari 或 Chrome 打開，LINE 等 App 裡的瀏覽器可能不能登入。' }));
+      try { qr.append(await qrSvg(link.url)); }
+      catch { qr.append(h('p', { class: 'err', text: 'QR code 做不出來，請用「複製連結」。' })); }
+    }
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+
+  /** 從連結來的設定要換掉現有的，或之後要貼 token：先給人看清楚再決定。 */
+  function confirmLinkScreen(next, prev) {
+    const line = (s) => `${s.projectId} · ${typeLabel(s.type)}`;
+    app.replaceChildren(h('div', { class: 'gate' },
+      h('h1', { text: prev ? '要換成這組設定嗎？' : '要用這組設定嗎？' }),
+      prev ? h('p', { text: `現在：${line(prev)}，連到 ${targetOf(prev)}` }) : null,
+      h('p', { text: `${prev ? '換成' : '設定'}：${line(next)}，連到 ${targetOf(next)}` }),
+      h('p', { class: 'hint', text: '不是你自己產生的連結，就不要用。' }),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn primary', type: 'button', id: 'link-use', text: prev ? '換成這組' : '用這組', onclick: () => { saveSettings(next); connect(next); } }),
+        h('button', { class: 'btn', type: 'button', id: 'link-keep', text: prev ? '維持原本的' : '不要用', onclick: () => (prev ? connect(prev) : setupScreen(null)) }))));
+  }
+
+  function openLink(prev) {
+    const link = readSetupLink(href);
+    // 讀完就從網址列拿掉，不留在書籤和分享的網址裡
+    const page = new URL(href);
+    globalThis.history?.replaceState(globalThis.history.state, '', page.pathname + page.search);
+    if (link.error) return setupScreen(prev, link.error);
+    const s = link.settings;
+    const r = readSetup({ projectId: s.projectId, type: s.type, firebaseText: JSON.stringify(s.config || {}),
+      sbUrl: s.url, sbKey: s.anonKey, apiUrl: s.url });
+    if (r.error) return setupScreen(prev, `這個連結不能用：${r.error}`);
+    if (prev && sameSettings(prev, r.settings)) return connect(prev);
+    if (prev || r.settings.type === 'http') return confirmLinkScreen(r.settings, prev);
+    saveSettings(r.settings);
+    return connect(r.settings);
+  }
+
   function signInScreen(adapter, settings, message) {
     const err = h('p', { class: 'err', hidden: !message, text: message || '' });
     const ok = h('p', { class: 'ok', hidden: true });
@@ -140,9 +201,10 @@ export function boot(app, { adapterFactory = createAdapter, storage = globalThis
     }
     app.replaceChildren(h('div', { class: 'gate' },
       h('h1', { text: '回饋檢視' }),
-      h('p', { text: `${settings.projectId} · ${typeLabel(settings.type)}` }),
+      h('p', {}, `${settings.projectId} · ${typeLabel(settings.type)}`, h('br'), `連到：${targetOf(settings)}`),
       ...body, ok, err,
-      h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: '換連線設定', onclick: () => setupScreen(settings) }))));
+      h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: '換連線設定', onclick: () => setupScreen(settings) }),
+        phoneButton(settings, 'btn'))));
   }
 
   function noProjectScreen(adapter, settings, user) {
@@ -203,6 +265,7 @@ export function boot(app, { adapterFactory = createAdapter, storage = globalThis
     const top = h('div', { class: 'top' },
       h('span', { class: 'who', text: user.email ? `已登入：${user.email}` : '' }),
       panel ? h('button', { type: 'button', id: 'toggle-admins', text: '管理員', onclick: () => panel.classList.toggle('show') }) : null,
+      phoneButton(settings),
       h('button', { type: 'button', text: '換連線設定', onclick: () => setupScreen(settings) }),
       adapter.signInMode !== 'none' ? h('button', { type: 'button', text: '登出', onclick: async () => {
         await adapter.signOut();
@@ -242,9 +305,15 @@ export function boot(app, { adapterFactory = createAdapter, storage = globalThis
   }
 
   const saved = loadSettings();
-  if (saved) connect(saved); else setupScreen(null);
+  if (hasSetupLink(href)) openLink(saved);
+  else if (saved) connect(saved);
+  else setupScreen(null);
   return { setupScreen, connect };
 }
 
 const el = typeof document !== 'undefined' && document.getElementById('app');
-if (el && !el.dataset.noBoot) boot(el);
+if (el && !el.dataset.noBoot) {
+  boot(el);
+  // 檢視頁已經開著時貼上連結，瀏覽器只換 # 不重新載入
+  addEventListener('hashchange', () => { if (hasSetupLink(location.href)) location.reload(); });
+}
