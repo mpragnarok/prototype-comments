@@ -94,9 +94,10 @@ export function firebaseAdapter({ config, firebaseConfig, projectId, _firebase, 
     },
 
     // ─── 上版公告：使用者 ───
-    async publishedReleases() {
+    /** 最新的 count 則，新的在前 */
+    async publishedReleases(count = 20) {
       const { fb, db } = await reader();
-      const snap = await fb.getDocs(fb.query(col(fb, db, 'releases'), fb.orderBy('publishedAt', 'desc'), fb.limit(20)));
+      const snap = await fb.getDocs(fb.query(col(fb, db, 'releases'), fb.orderBy('publishedAt', 'desc'), fb.limit(count)));
       return snap.docs.map(release);
     },
     async lastSeen() {

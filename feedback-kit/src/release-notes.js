@@ -17,6 +17,8 @@ import { kindLabel, fmtDate } from './release-format.js';
 
 const UNREAD_ATTR = 'data-fbk-release-unread';
 const FONT = 'system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif';
+/** 一次列幾則。多讀一則，用來知道下面還有沒有更早的。 */
+const PAGE = 10;
 const CORNERS = ['bottom-left', 'bottom-right', 'top-left', 'top-right'];
 
 /**
@@ -36,30 +38,30 @@ html[${UNREAD_ATTR}] .fbr-btn::after{content:"";content:"" / "有新內容";disp
 .fbr-panel::backdrop{background:rgba(20,22,40,.28)}
 .fbr-panel *{box-sizing:border-box}
 @media(max-width:560px){.fbr-panel{inset:auto 0 0 0;max-width:none;height:auto;max-height:85vh;border-radius:16px 16px 0 0}}
-.fbr-head{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;padding:14px 12px 10px 20px;background:#fff}
+.fbr-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;padding:14px 12px 10px 20px;background:#fff}
 .fbr-head h2{margin:0;font-size:18px;font-weight:700;line-height:1.4}
 .fbr-x{min-width:44px;min-height:44px;padding:0 10px;border:0;border-radius:22px;background:none;color:#6b6c80;font:500 14px/1 ${FONT};cursor:pointer}
 .fbr-x:hover{color:#1d1f3d}
-.fbr-x:focus-visible,.fbr-btn:focus-visible,.fbr-old summary:focus-visible,.fbr-retry:focus-visible{outline:3px solid ${accent}55;outline-offset:1px}
+.fbr-x:focus-visible,.fbr-btn:focus-visible,.fbr-rel summary:focus-visible,.fbr-retry:focus-visible{outline:3px solid ${accent}55;outline-offset:1px}
 .fbr-body{padding:0 20px 24px}
-.fbr-rel{padding:4px 0 18px}
+.fbr-rel+.fbr-rel,.fbr-rel+.fbr-foot{border-top:1px solid #ececf2}
+.fbr-rel summary{display:flex;gap:10px;align-items:center;min-height:44px;padding:12px 0;cursor:pointer;list-style:none}
+.fbr-rel summary::-webkit-details-marker{display:none}
+.fbr-rel summary::after{content:"";flex:none;width:7px;height:7px;margin:0 4px 0 auto;border:solid #8a8b9c;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.fbr-rel[open] summary::after{transform:rotate(-135deg)}
 .fbr-date{display:flex;gap:8px;align-items:center;color:#6b6c80;font-size:13px}
 .fbr-new{padding:0 7px;border-radius:9px;background:#c8323a;color:#fff;font-size:12px;font-weight:600;line-height:18px}
-.fbr-rel h3{margin:4px 0 12px;color:inherit;font-size:20px;font-weight:700;line-height:1.35;overflow-wrap:anywhere}
-.fbr-rel ul{list-style:none;margin:0;padding:0}
+.fbr-title{display:block;margin-top:2px;font-size:16px;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
+.fbr-rel ul{list-style:none;margin:0;padding:0 0 12px}
 .fbr-rel li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:start;padding:5px 0;overflow-wrap:anywhere}
 .fbr-kind{padding:0 8px;border-radius:6px;background:${accent}14;color:${accent};font-size:13px;font-weight:600;line-height:24px}
 .fbr-kind[data-kind=better]{background:#f0f0f3;color:#55566a}
 .fbr-kind[data-kind=fixed]{background:#e5f3ec;color:#1b6b43}
-.fbr-old{border-top:1px solid #ececf2}
-.fbr-old summary{display:flex;gap:10px;align-items:baseline;min-height:44px;padding:11px 0;cursor:pointer;list-style:none;font-weight:600;line-height:1.45}
-.fbr-old summary::-webkit-details-marker{display:none}
-.fbr-old summary::after{content:"";flex:none;align-self:center;width:7px;height:7px;margin:0 4px 0 auto;border:solid #8a8b9c;border-width:0 2px 2px 0;transform:rotate(45deg)}
-.fbr-old[open] summary::after{transform:rotate(-135deg)}
-.fbr-old summary .fbr-date{flex:none;font-weight:400}
-.fbr-old ul{padding-bottom:12px}
 .fbr-msg{margin:0;padding:12px 0;color:#6b6c80}
 .fbr-retry{min-height:40px;padding:0 16px;border:1px solid #d4d4df;border-radius:20px;background:#fff;color:#1d1f3d;font:600 14px/1 ${FONT};cursor:pointer}
+.fbr-retry:disabled{color:#6b6c80;cursor:default}
+.fbr-foot{padding:16px 0 4px;text-align:center}
+.fbr-foot .fbr-msg{padding:0 0 10px}
 `;
 }
 
@@ -76,20 +78,19 @@ function el(tag, attrs = {}, ...kids) {
 }
 
 /**
- * 一則公告的畫面。檢視頁的預覽也用這個，寫的人看到的就是使用者會看到的。文字一律當純文字。
- * folded：舊的、看過的只留日期和標題，要看再點開，一打開面板只需要讀最新那則。
+ * 一則公告的畫面：一行日期、一行標題，點了才展開內容。檢視頁的預覽也用這個（傳 open），
+ * 寫的人看到的就是使用者會看到的。文字一律當純文字。
+ * version 不顯示：產品常拿日期當版本，會變成同一個日期寫兩次。
  */
-export function releaseView(rel, { isNew = false, folded = false } = {}) {
-  const when = [fmtDate(rel.publishedAt), rel.version].filter(Boolean).join(' · ');
-  const items = el('ul', {}, ...(rel.items || []).map(it => el('li', {},
-    el('span', { class: 'fbr-kind', 'data-kind': it.kind, text: kindLabel(it.kind) }), el('span', { text: it.text }))));
-  if (folded) {
-    return el('details', { class: 'fbr-old' },
-      el('summary', {}, el('span', { class: 'fbr-date', text: when }), el('span', { text: rel.title || '' })), items);
-  }
-  return el('article', { class: 'fbr-rel' },
-    el('div', { class: 'fbr-date' }, el('span', { text: when }), isNew ? el('span', { class: 'fbr-new', text: '新' }) : null),
-    el('h3', { text: rel.title || '' }), items);
+export function releaseView(rel, { isNew = false, open = false } = {}) {
+  const view = el('details', { class: 'fbr-rel' },
+    el('summary', {}, el('span', {},
+      el('span', { class: 'fbr-date' }, el('span', { text: fmtDate(rel.publishedAt) }), isNew ? el('span', { class: 'fbr-new', text: '新' }) : null),
+      el('span', { class: 'fbr-title', text: rel.title || '' }))),
+    el('ul', {}, ...(rel.items || []).map(it => el('li', {},
+      el('span', { class: 'fbr-kind', 'data-kind': it.kind, text: kindLabel(it.kind) }), el('span', { text: it.text })))));
+  view.open = open;
+  return view;
 }
 export const releaseStyles = (accent = '#2b2d7c', trigger = '') => styles(accent, trigger);
 
@@ -119,7 +120,11 @@ export function initReleaseNotes(opts = {}) {
     document.body.append(button);
   }
 
-  const state = { status: 'loading', releases: [], seen: 0, dead: false, job: null };
+  /**
+   * shown：列到第幾則；openAt：開著的那則的發布時間；mark：這次打開之前看到哪裡，比它新的標「新」；
+   * more：最下面那顆的狀態（'' | 'loading' | 'failed'）。
+   */
+  const state = { status: 'loading', releases: [], seen: 0, dead: false, job: null, shown: PAGE, openAt: null, mark: null, more: '' };
   const latest = () => state.releases[0]?.publishedAt || 0;
   const unread = () => state.status === 'ready' && latest() > state.seen;
 
@@ -128,23 +133,48 @@ export function initReleaseNotes(opts = {}) {
     opts.onChange?.({ unread: unread(), latest: state.releases[0] || null });
   }
 
-  function paintBody(seenBefore) {
-    if (state.status === 'loading') return body.replaceChildren(el('p', { class: 'fbr-msg', text: '載入中…' }));
-    if (state.status === 'failed') {
-      const retry = el('button', { class: 'fbr-retry', type: 'button', text: '再試一次' });
-      retry.addEventListener('click', () => { refresh(); });
-      return body.replaceChildren(el('p', { class: 'fbr-msg', text: '現在讀不到更新內容。' }), retry);
+  const message = (text) => el('p', { class: 'fbr-msg', text });
+  function action(text, run) {
+    const b = el('button', { class: 'fbr-retry', type: 'button', text });
+    b.addEventListener('click', run);
+    return b;
+  }
+
+  function row(r) {
+    const view = releaseView(r, { isNew: r.publishedAt > state.mark, open: r.publishedAt === state.openAt });
+    const summary = view.querySelector('summary');
+    summary.addEventListener('click', () => {
+      // 這時 view 還沒切換。先收起別則；收起的在上面時整列會往上跑，把位置補回來，點的標題才不會跑出畫面
+      const top = summary.getBoundingClientRect().top;
+      for (const other of body.querySelectorAll('.fbr-rel[open]')) if (other !== view) other.open = false;
+      panel.scrollTop += summary.getBoundingClientRect().top - top;
+      state.openAt = view.open ? null : r.publishedAt;
+    });
+    return view;
+  }
+
+  function foot() {
+    if (state.more === 'failed') return el('div', { class: 'fbr-foot' }, message('現在讀不到更早的公告。'), action('再試一次', showMore));
+    if (state.releases.length > state.shown) {
+      const b = action(state.more ? '載入中…' : '看更早的公告', showMore);
+      b.disabled = !!state.more;
+      return el('div', { class: 'fbr-foot' }, b);
     }
-    if (!state.releases.length) return body.replaceChildren(el('p', { class: 'fbr-msg', text: '還沒有更新公告。' }));
-    body.replaceChildren(...state.releases.map((r, i) => {
-      const isNew = r.publishedAt > seenBefore;
-      return releaseView(r, { isNew, folded: i > 0 && !isNew });
-    }));
+    return state.shown > PAGE ? el('div', { class: 'fbr-foot' }, message('已經是最早的公告')) : null;
+  }
+
+  function paintBody() {
+    if (state.status === 'loading') return body.replaceChildren(message('載入中…'));
+    if (state.status === 'failed') return body.replaceChildren(message('現在讀不到更新內容。'), action('再試一次', () => { refresh(); }));
+    if (!state.releases.length) return body.replaceChildren(message('還沒有更新公告。'));
+    const top = panel.scrollTop;
+    body.replaceChildren(...[...state.releases.slice(0, state.shown).map(row), foot()].filter(Boolean));
+    panel.scrollTop = top;
   }
 
   /** 面板開著、內容也讀到了，才算看過。 */
   function showAndMark() {
-    paintBody(state.seen);
+    paintBody();
     if (!unread()) return;
     state.seen = latest();
     paintDot();
@@ -152,31 +182,57 @@ export function initReleaseNotes(opts = {}) {
     store.markSeen(state.seen).catch((e) => console.warn('[release-notes] 已讀沒存成功', e?.code || e?.name || 'error'));
   }
 
-  function refresh() {
-    state.status = 'loading';
-    if (panel.open) paintBody(state.seen);
-    const job = Promise.all([store.publishedReleases(), store.lastSeen()]).then(([releases, seen]) => {
+  /** 讀 count 則；中途又有人叫讀（重新打開、refresh），舊的那次結果就不用了。 */
+  function load(count, done, failed) {
+    const job = Promise.all([store.publishedReleases(count), store.lastSeen()]).then(([releases, seen]) => {
       if (state.dead || state.job !== job) return;
-      Object.assign(state, { status: 'ready', releases, seen: Math.max(seen || 0, state.seen) });
+      Object.assign(state, { status: 'ready', more: '', releases, seen: Math.max(seen || 0, state.seen) });
+      done();
     }, (e) => {
       if (state.dead || state.job !== job) return;
-      state.status = 'failed';
       console.warn('[release-notes] 讀不到公告', e?.code || e?.name || 'error');
-    }).then(() => {
-      if (state.dead || state.job !== job) return;
-      paintDot();
-      if (panel.open) showAndMark();
+      failed();
     });
     state.job = job;
     return job;
   }
 
+  function refresh() {
+    Object.assign(state, { status: 'loading', more: '' });
+    if (panel.open) paintBody();
+    const settle = () => {
+      paintDot();
+      if (!panel.open) return;
+      if (state.status === 'ready') state.mark ??= state.seen;
+      showAndMark();
+    };
+    return load(state.shown + 1, settle, () => { state.status = 'failed'; settle(); });
+  }
+
+  /**
+   * 從最新的重新讀到更後面，不從上次停的地方接：發布時間換成毫秒會少掉零頭，接著讀可能漏掉一則；
+   * 中途有人發布或收回，也不會重複或漏列。
+   */
+  function showMore() {
+    if (state.more === 'loading') return;
+    state.more = 'loading';
+    paintBody();
+    const from = state.shown;
+    load(from + PAGE + 1, () => {
+      state.shown = from + PAGE;
+      showAndMark();
+      // 原本那顆按鈕不見了，鍵盤和讀屏的位置移到新的第一則
+      body.querySelectorAll('.fbr-rel summary')[from]?.focus({ preventScroll: true });
+    }, () => { state.more = 'failed'; paintBody(); });
+  }
+
+  /** 每次打開都重讀，從頭開始：頁面開著不動的時候可能又發布了新的。 */
   function open() {
     if (state.dead || panel.open) return;
+    Object.assign(state, { shown: PAGE, openAt: null, mark: null });
     panel.showModal();
     panel.scrollTop = 0;
-    if (state.status === 'failed') refresh();
-    else showAndMark();
+    refresh();
   }
   const close = () => { if (panel.open) panel.close(); };
 
