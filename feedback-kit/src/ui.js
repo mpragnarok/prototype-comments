@@ -34,7 +34,7 @@ body.fbk-picking .fbk-shield{display:block}
   background:${accent}12;display:none}
 /* left:50% 加 translateX 置中時，沒給寬度的話瀏覽器只肯給它半個畫面寬（從 50% 到右邊），
    手機上字就被擠成一字一行。所以寬度照內容（max-content），最多到畫面寬減 24px；
-   還是放不下時按鈕換到第二行靠右，字留在第一行。 */
+   還是放不下時按鈕換到第二行，字留在第一行。 */
 .fbk-bar{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top, 0px));transform:translateX(-50%);z-index:${Z + 2};display:none;align-items:center;
   flex-wrap:wrap;justify-content:flex-end;gap:6px 10px;width:max-content;
   max-width:calc(100vw - 24px);padding:8px 8px 8px 16px;border-radius:22px;background:#fff;color:#1d1f3d;
@@ -42,6 +42,10 @@ body.fbk-picking .fbk-shield{display:block}
   font:500 14px/1.4 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif}
 body.fbk-picking .fbk-bar{display:flex}
 .fbk-bar span{flex:1 1 9em;min-width:9em}
+.fbk-bar-acts{display:flex;gap:10px}
+/* 手機上再改成貼兩邊置中，讓提示列接近全寬；兩顆按鈕包在一起，換行時一起靠右 */
+@media(max-width:719px){.fbk-bar{left:12px;right:12px;width:fit-content;margin:0 auto;transform:none;flex-wrap:wrap}
+  .fbk-bar span{flex:1 1 auto}.fbk-bar-acts{margin-left:auto}}
 .fbk-btn{min-height:36px;padding:0 14px;border-radius:18px;border:1px solid #d4d4df;background:#fff;color:#1d1f3d;
   font-family:inherit;font-size:13.5px;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap}
 .fbk-btn.primary{background:${accent};border-color:${accent};color:#fff}
@@ -145,7 +149,7 @@ export function mountUI({ label, accent, placement: placementOpts }) {
   const noTarget = el('button', { class: 'fbk-btn', type: 'button', text: '不指定位置' });
   const cancelPick = el('button', { class: 'fbk-btn', type: 'button', text: '取消' });
   const bar = el('div', { class: 'fbk-bar', role: 'status' },
-    el('span', { text: '點一下你想回饋的地方' }), noTarget, cancelPick);
+    el('span', { text: '點一下你想回饋的地方' }), el('div', { class: 'fbk-bar-acts' }, noTarget, cancelPick));
 
   const where = el('p', { class: 'fbk-where' });
   const chips = el('div', { class: 'fbk-chips', role: 'group', 'aria-label': '回饋類型' });
