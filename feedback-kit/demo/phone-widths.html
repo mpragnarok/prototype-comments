@@ -29,6 +29,12 @@
 <div class="row" id="row"></div>
 <script type="module">
 const widths = [320, 375, 390];
+// ?src= 可以改看本站其他部署的示範頁（例如正式站 main 的版本），只收 prototype-comments 自己的 Netlify 網址。
+// 跨網域時上面的按鈕控制不到框裡的頁面，要自己點框裡的「回饋」。
+const qs = new URLSearchParams(location.search);
+const srcParam = qs.get('src');
+const SRC_OK = /^https:\/\/([a-z0-9-]+--)?prototype-comments\.netlify\.app\/feedback-kit\/demo\/index\.html$/;
+const src = srcParam && SRC_OK.test(srcParam) ? srcParam : 'index.html?launcher=tab&position=right';
 const row = document.getElementById('row');
 const frames = widths.map((w) => {
   const fig = document.createElement('figure');
@@ -36,7 +42,7 @@ const frames = widths.map((w) => {
   cap.textContent = `${w} px`;
   const f = document.createElement('iframe');
   f.style.width = `${w}px`;
-  f.src = 'index.html?launcher=tab&position=right';
+  f.src = src;
   f.title = `${w} px 寬的示範頁`;
   fig.append(cap, f);
   row.append(fig);
@@ -74,7 +80,7 @@ document.getElementById('ctl').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-state]');
   if (b) show(b.dataset.state);
 });
-const first = new URLSearchParams(location.search).get('state');
+const first = qs.get('state');
 if (first) show(first);
 </script>
 </body>
