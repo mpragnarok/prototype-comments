@@ -44,7 +44,7 @@ export function localAdapter({ projectId }) {
     clear() { try { localStorage.removeItem(key); localStorage.removeItem(relKey); } catch { /* 無 */ } },
 
     // ─── 上版公告（示範用，行為跟 firebase.js 一樣）───
-    async publishedReleases() { return readRel().published.slice(0, 20); },
+    async publishedReleases(count = 20) { return readRel().published.slice(0, count); },
     async lastSeen() { return readRel().seen; },
     async markSeen(at) { writeRel({ ...readRel(), seen: at }); },
     async listReleases() { const { drafts, published } = readRel(); return { drafts, published }; },
