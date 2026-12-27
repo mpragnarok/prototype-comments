@@ -49,6 +49,11 @@ jobs:
         run: npm run test:e2e:releases
         timeout-minutes: 3
 
+      # 帶到手機：QR code 要真的解得開，換設定前要先問。要真的瀏覽器（截圖解碼、<dialog>、換網址）。
+      - name: e2e (feedback-kit 帶到手機)
+        run: npm run test:e2e:setuplink
+        timeout-minutes: 3
+
       - name: e2e (element markup — CDN 直出檔案)
         run: npm run test:e2e:markup
         timeout-minutes: 5
