@@ -38,6 +38,10 @@ body.fbk-picking .fbk-shield{display:block}
   font:500 14px/1.4 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif}
 body.fbk-picking .fbk-bar{display:flex}
 .fbk-bar span{flex:1;min-width:0}
+.fbk-bar-acts{display:flex;gap:10px}
+/* left:50% 的框最寬只有半個畫面，手機上文字會被擠成一行一個字，所以改成貼兩邊再置中 */
+@media(max-width:719px){.fbk-bar{left:12px;right:12px;width:fit-content;margin:0 auto;transform:none;flex-wrap:wrap}
+  .fbk-bar span{flex:1 1 auto}.fbk-bar-acts{margin-left:auto}}
 .fbk-btn{min-height:36px;padding:0 14px;border-radius:18px;border:1px solid #d4d4df;background:#fff;color:#1d1f3d;
   font-family:inherit;font-size:13.5px;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap}
 .fbk-btn.primary{background:${accent};border-color:${accent};color:#fff}
@@ -139,7 +143,7 @@ export function mountUI({ label, accent, placement: placementOpts }) {
   const noTarget = el('button', { class: 'fbk-btn', type: 'button', text: '不指定位置' });
   const cancelPick = el('button', { class: 'fbk-btn', type: 'button', text: '取消' });
   const bar = el('div', { class: 'fbk-bar', role: 'status' },
-    el('span', { text: '點一下你想回饋的地方' }), noTarget, cancelPick);
+    el('span', { text: '點一下你想回饋的地方' }), el('div', { class: 'fbk-bar-acts' }, noTarget, cancelPick));
 
   const where = el('p', { class: 'fbk-where' });
   const chips = el('div', { class: 'fbk-chips', role: 'group', 'aria-label': '回饋類型' });
