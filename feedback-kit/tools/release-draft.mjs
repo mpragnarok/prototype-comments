@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
- * 把寫好的上版公告存成草稿。發布一律由產品管理員在檢視頁自己按。
+ * 把寫好的上版公告存成草稿；加 --publish 就直接發布，效果跟檢視頁按「發布」一樣。
+ * 要不要用 --publish 由產品自己的發版流程決定，沒寫的產品一律只存草稿。
  *
  *   node feedback-kit/tools/release-draft.mjs \
- *     --firebase-project <gcp 專案> --project <產品 projectId> --id <版本或 commit> --file <json | -> [--dry-run]
+ *     --firebase-project <gcp 專案> --project <產品 projectId> --id <版本或 commit> --file <json | -> [--publish] [--dry-run]
  *   node feedback-kit/tools/release-draft.mjs --firebase-project <gcp 專案> --project <產品 projectId> --last
  *
  * 走 Firestore REST 用的是 IAM 權限，會繞過 Firestore 規則：規則擋的東西這裡要自己擋，
- * 而且整支程式只准寫 release-drafts。流程見 ../docs/releases.md。
+ * 寫入只有兩種：新增一則 release-drafts，或（--publish）新增一則 releases。兩種都不覆蓋。流程見 ../docs/releases.md。
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -15,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { RELEASE_KINDS, isExample, buildRelease, missingToPublish } from '../src/release-format.js';
 
-const USAGE = '用法：release-draft.mjs --firebase-project <gcp 專案> --project <產品> --id <代號> --file <json 或 -> [--dry-run]；或只給前兩個參數加 --last';
+const USAGE = '用法：release-draft.mjs --firebase-project <gcp 專案> --project <產品> --id <代號> --file <json 或 -> [--publish] [--dry-run]；或只給前兩個參數加 --last';
 
 /** 可以直接給人看的錯誤。其他例外的訊息可能夾著 token 或檔案內容，一律不印。 */
 class Stop extends Error {}
@@ -34,9 +35,9 @@ export function readArgs(argv) {
   try {
     ({ values } = parseArgs({ args: argv, options: {
       'firebase-project': string, project: string, id: string, file: string,
-      'dry-run': { type: 'boolean' }, last: { type: 'boolean' } } }));
+      publish: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, last: { type: 'boolean' } } }));
   } catch { stop(`參數看不懂。${USAGE}`); }
-  const saveOnly = ['id', 'file', 'dry-run'];
+  const saveOnly = ['id', 'file', 'publish', 'dry-run'];
   if (values.last && saveOnly.some(k => values[k] !== undefined)) stop(`--last 只能配 --firebase-project 和 --project。${USAGE}`);
   const needed = values.last ? ['firebase-project', 'project'] : [...Object.keys(NAMES), 'file'];
   for (const key of needed) if (!values[key]) stop(`少了 --${key}。${USAGE}`);
@@ -235,19 +236,40 @@ async function checkTarget(db, product, id) {
 const str = (stringValue) => ({ stringValue });
 const itemValue = ({ kind, text }) => ({ mapValue: { fields: { kind: str(kind), text: str(text) } } });
 
-/** 整支程式唯一的寫入。路徑固定在 release-drafts。 */
-async function createDraft(db, product, id, { v, title, version, items }) {
-  const name = `${db.root}/feedback/${product}/release-drafts/${id}`;
-  const fields = { v: { integerValue: String(v) }, title: str(title), version: str(version),
-    items: { arrayValue: { values: items.map(itemValue) } } };
-  const res = await db.call(`${db.root}:commit`, { writes: [{
-    update: { name, fields },
-    updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
-    currentDocument: { exists: false },
-  }] });
-  if (res.ok && res.json.writeResults?.length) return;
-  if (res.code === 'ALREADY_EXISTS') stop(DRAFT_EXISTS);
-  stop(`草稿沒有確認存成功：${explain(res)}到檢視頁看一下再決定要不要重跑。`);
+const releaseFields = ({ v, title, version, items }) => ({ v: { integerValue: String(v) }, title: str(title),
+  version: str(version), items: { arrayValue: { values: items.map(itemValue) } } });
+
+/** 只新增：同一個路徑已經有東西就整批失敗。stamps 是由伺服器填時間的欄位。 */
+const newDoc = (name, data, stamps) => ({
+  update: { name, fields: releaseFields(data) },
+  updateTransforms: stamps.map(fieldPath => ({ fieldPath, setToServerValue: 'REQUEST_TIME' })),
+  currentDocument: { exists: false },
+});
+
+/** 整批一起成功或一起失敗。看不出有寫到就停，不能說做完了。 */
+async function commit(db, writes, { taken, unsure }) {
+  const res = await db.call(`${db.root}:commit`, { writes });
+  if (res.ok && res.json.writeResults?.length === writes.length) return;
+  if (res.code === 'ALREADY_EXISTS') stop(taken);
+  stop(`${unsure}：${explain(res)}到檢視頁看一下再決定要不要重跑。`);
+}
+
+const createDraft = (db, product, id, data) => commit(db,
+  [newDoc(`${db.root}/feedback/${product}/release-drafts/${id}`, data, ['updatedAt'])],
+  { taken: DRAFT_EXISTS, unsure: '草稿沒有確認存成功' });
+
+const PUBLISH_TAKEN = '同一個代號的公告或草稿剛剛已經有了，沒有發布、也沒有覆蓋。到檢視頁看那一份。';
+
+/**
+ * 跟檢視頁按「發布」的結果一樣（src/adapters/firebase.js 的 publishRelease）：releases 多一則、同代號沒有草稿。
+ * 刪草稿也要求「本來就沒有」：查完之後才有人存了同代號的草稿，整批失敗，不能把人家的字刪掉。
+ */
+function publishNew(db, product, id, data) {
+  const home = `${db.root}/feedback/${product}`;
+  return commit(db, [
+    newDoc(`${home}/releases/${id}`, data, ['publishedAt', 'updatedAt']),
+    { delete: `${home}/release-drafts/${id}`, currentDocument: { exists: false } },
+  ], { taken: PUBLISH_TAKEN, unsure: '沒有確認發布成功' });
 }
 
 // ─── 指令 ───
@@ -266,7 +288,11 @@ async function save(db, args, data, log) {
   await checkTarget(db, args.project, args.id);
   if (args['dry-run']) {
     log(JSON.stringify(data, null, 2));
-    return log('試跑通過，什麼都沒寫。拿掉 --dry-run 就會存成草稿。');
+    return log(`試跑通過，什麼都沒寫。拿掉 --dry-run 就會${args.publish ? '直接發布，使用者馬上看得到' : '存成草稿'}。`);
+  }
+  if (args.publish) {
+    await publishNew(db, args.project, args.id, data);
+    return log('發布了，使用者看得到了。要改字或收回，到檢視頁「公告」。');
   }
   await createDraft(db, args.project, args.id, data);
   log('草稿存好了，使用者還看不到。請產品管理員到檢視頁「公告」看過再按發布。');
