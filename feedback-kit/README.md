@@ -48,6 +48,23 @@
 
 **越早掛越好**：連線紀錄和錯誤是從掛上那一刻開始記的。放在 `<head>` 或 app 一啟動就呼叫。
 
+### 或用 npm 安裝固定版本
+
+上面的網址永遠是最新版。想鎖定版本、自己決定何時更新，就從 GitHub 裝某個版本標籤（標籤列在 repo 的 Tags）：
+
+```bash
+npm install github:mpragnarok/prototype-comments#v1.0.0
+```
+
+```js
+import { initFeedbackKit } from 'prototype-comments/feedback-kit/src/feedback-kit.js';
+import { initReleaseNotes } from 'prototype-comments/feedback-kit/src/release-notes.js';
+import { initElementMarkup } from 'prototype-comments/src/user-feedback-markup.js';
+```
+
+這些是瀏覽器用的 ES module，需要 Vite 之類的打包工具，或自己把檔案複製到網站目錄。
+Firebase、Supabase、截圖套件仍在執行時從 CDN 載入，不會一起裝進來。
+
 ### 標出要遮的欄位
 
 輸入框、下拉選單、可編輯區塊會自動遮。其他顯示個資的地方加 `data-fb-mask`：

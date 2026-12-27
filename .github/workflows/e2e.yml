@@ -54,6 +54,11 @@ jobs:
         run: npm run test:e2e:setuplink
         timeout-minutes: 3
 
+      # 點選模式的提示列：手機上文字不能被擠成一行一個字。jsdom 不排版，要真的瀏覽器量。
+      - name: e2e (feedback-kit 提示列排版)
+        run: npm run test:e2e:pickbar
+        timeout-minutes: 3
+
       - name: e2e (element markup — CDN 直出檔案)
         run: npm run test:e2e:markup
         timeout-minutes: 5
