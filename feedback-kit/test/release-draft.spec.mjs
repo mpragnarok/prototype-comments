@@ -1,4 +1,4 @@
-// 讓 AI 寫草稿的指令：只寫草稿、不覆蓋、不該給使用者看的擋下、token 不外露。不連外。
+// 讓 AI 寫公告的指令：預設只寫草稿、--publish 才發布、不覆蓋、不該給使用者看的擋下、token 不外露。不連外。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -27,7 +27,8 @@ function fakeStore({ docs = [HOME], override } = {}) {
     calls.push({ url, path, ...init });
     const special = override?.(path, init);
     if (special) return special;
-    if (init.method === 'POST') return reply(200, { writeResults: [{}] });
+    // 真的 Firestore 每個寫入回一筆 writeResults
+    if (init.method === 'POST') return reply(200, { writeResults: JSON.parse(init.body).writes.map(() => ({})) });
     return docs.includes(path) ? reply(200, { name: path }) : missing();
   };
   return { fetch, calls, writes: () => calls.filter(c => c.method !== 'GET') };
@@ -309,7 +310,7 @@ test('剛好在上限的內容可以存', async () => {
 test('代號不能含斜線或跳出路徑，參數打錯也停', async () => {
   const swap = (flag, value) => ARGS.map((a, i) => (ARGS[i - 1] === flag ? value : a));
   const bad = [swap('--id', 'a/b'), swap('--id', '..'), swap('--id', 'a b'), swap('--project', 'x/releases/y'),
-    swap('--firebase-project', 'a/b'), ARGS.slice(2), [...ARGS, '--publish'], [...ARGS, 'extra']];
+    swap('--firebase-project', 'a/b'), ARGS.slice(2), [...ARGS, '--force'], [...ARGS, 'extra']];
   for (const args of bad) {
     const { store } = await stopped({ args }, /不能用的字元|少了|參數看不懂/);
     assert.equal(store.calls.length, 0);
@@ -383,6 +384,92 @@ test('沒預期到的錯誤，不印原本的訊息', async () => {
     readStdin: () => JSON.stringify(GOOD), log: () => { throw new Error('PRIVATE detail'); }, logError: (line) => errors.push(line) });
   assert.equal(code, 1);
   assert.deepEqual(errors, ['出了沒預期到的錯誤，什麼都沒確認存下。']);
+});
+
+const PUBLISH = [...ARGS, '--publish'];
+const RELEASE_PATH = 'feedback/my-app/releases/v1.2.0';
+const DRAFT_PATH = 'feedback/my-app/release-drafts/v1.2.0';
+
+/** 照檢視頁按「發布」的順序跑一次真的接法（先存草稿、再發布），回傳資料庫最後的樣子。 */
+async function viewerPublish(data) {
+  const docs = new Map();
+  const path = (...parts) => parts.join('/');
+  const set = (ref, value) => docs.set(ref.path, value);
+  const sdk = {
+    getFirestore: () => ({}), getAuth: () => ({}), serverTimestamp: () => 'now',
+    doc: (_db, ...p) => ({ path: path(...p), id: p.at(-1) }),
+    setDoc: async (ref, value) => set(ref, value),
+    writeBatch: () => {
+      const todo = [];
+      return { set: (ref, value) => todo.push(() => set(ref, value)), delete: (ref) => todo.push(() => docs.delete(ref.path)),
+        commit: async () => todo.forEach(run => run()) };
+    },
+  };
+  const adapter = firebaseAdapter({ projectId: 'my-app', app: {}, sdk });
+  await adapter.saveDraft('v1.2.0', data);
+  await adapter.publishRelease('v1.2.0', data);
+  return docs;
+}
+
+/** 指令送出的那一批寫入套到空的資料庫上。 */
+function applied(writes) {
+  const docs = new Map();
+  const short = (name) => name.replace(`${DOCS}/`, '');
+  for (const w of writes) {
+    if (w.delete) docs.delete(short(w.delete));
+    else docs.set(short(w.update.name), { ...decodeFields(w.update.fields),
+      ...Object.fromEntries(w.updateTransforms.map(t => [t.fieldPath, 'now'])) });
+  }
+  return docs;
+}
+
+test('--publish：一批寫完，結果跟檢視頁按「發布」一樣', async () => {
+  const input = { ...GOOD, version: '1.2.0' };
+  const { code, store, output } = await cli({ input, args: PUBLISH });
+  assert.equal(code, 0, output);
+  assert.match(output, /發布了/);
+  const [commit, ...rest] = store.writes();
+  assert.equal(rest.length, 0);
+  const { writes } = JSON.parse(commit.body);
+  assert.deepEqual(applied(writes), await viewerPublish({ v: 1, ...input }));
+  assert.deepEqual([...applied(writes).keys()], [RELEASE_PATH]);
+  assert.deepEqual(writes[0].updateTransforms.map(t => t.setToServerValue), ['REQUEST_TIME', 'REQUEST_TIME']);
+  // 兩個寫入都要求「本來沒有」：不覆蓋已發布的，也不刪掉剛剛才出現的草稿
+  assert.deepEqual(writes.map(w => w.currentDocument), [{ exists: false }, { exists: false }]);
+  assert.equal(writes[1].delete, `${DOCS}/${DRAFT_PATH}`);
+});
+
+test('--publish：同代號已經發布或有草稿，拒絕、不寫任何東西', async () => {
+  const cases = [[`${DOCS}/${RELEASE_PATH}`, /已經發布過/], [`${DOCS}/${DRAFT_PATH}`, /可能有人改過/]];
+  for (const [doc, message] of cases) {
+    const { store } = await stopped({ args: PUBLISH, store: fakeStore({ docs: [HOME, doc] }) }, message);
+    assert.equal(store.writes().length, 0);
+  }
+});
+
+test('--publish：寫入那一刻才被別人建了，或看不出有寫到，都不能說發布了', async () => {
+  const onPost = (status, body) => fakeStore({ override: (_path, init) => (init.method === 'POST' ? reply(status, body) : null) });
+  const cases = [
+    [409, { error: { status: 'ALREADY_EXISTS' } }, /剛剛已經有了/],
+    [403, { error: { status: 'PERMISSION_DENIED' } }, /沒有確認發布成功.*沒有權限/],
+    [200, {}, /沒有確認發布成功/],
+    [200, { writeResults: [{}] }, /沒有確認發布成功/],
+  ];
+  for (const [status, body, message] of cases) {
+    const { output } = await stopped({ args: PUBLISH, store: onPost(status, body) }, message);
+    assert.doesNotMatch(output, /發布了，/);
+  }
+});
+
+test('--publish 配 --dry-run 只檢查；敏感內容照擋；--last 不能配', async () => {
+  const dry = await cli({ args: [...PUBLISH, '--dry-run'] });
+  assert.equal(dry.code, 0, dry.output);
+  assert.match(dry.output, /什麼都沒寫.*直接發布/);
+  assert.equal(dry.store.writes().length, 0);
+  const input = { title: '修好了', items: [{ kind: 'fixed', text: '修好 PSG-1234' }] };
+  const { store } = await stopped({ args: PUBLISH, input }, /第 1 件裡有卡號/);
+  assert.equal(store.calls.length, 0);
+  await stopped({ args: ['--firebase-project', 'my-gcp', '--project', 'my-app', '--last', '--publish'] }, /--last 只能配/);
 });
 
 /** 真的用指令跑一次，對本機的假伺服器。 */
