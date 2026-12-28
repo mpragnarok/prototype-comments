@@ -1,0 +1,147 @@
+rules_version = '2';
+
+// feedback-kit 的完整 Firestore 規則。只拿來收回饋的 Firebase 專案直接部署這一份：
+//   firebase deploy --only firestore:rules
+// 已經有自己規則的專案，把 firestore.feedback.rules 那一段貼進去。
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ─── feedback-kit（回饋掛件）────────────────────────────────────────────────
+    // 放在 `match /databases/{database}/documents {` 裡面。完整範例見 firestore.rules。
+    //
+    // 資料：
+    //   feedback-meta/owner             這個 Firebase 專案的回饋擁有者 uid（第一個在檢視頁建產品的人）
+    //   feedback/{projectId}            一個產品的設定：ownerUid、admins（email 清單）
+    //   feedback/{projectId}/items/{id} 一則回饋
+    //   feedback/{projectId}/shots/{id} 那則的截圖
+    //   feedback/{projectId}/releases、release-drafts、reads  上版公告，見最下面
+    //
+    // 誰能做什麼：
+    //   使用者（匿名登入）     只能新增形狀正確的回饋，產品要先存在；讀不回任何一則。
+    //   擁有者                 部署規則後第一個在檢視頁按「建立這個產品」的人，之後只有他能建新產品。
+    //   產品擁有者             改那個產品的管理員名單。
+    //   產品管理員（admins）   讀回饋、改處理狀態與備註。
+    //
+    // 為什麼要有 feedback-meta/owner：Firebase 的 apiKey 是公開的，沒有這一關的話，
+    // 任何人都能在你的專案裡建產品，把你的免費額度拿去存他的回饋。
+    // 部署完規則就去檢視頁建第一個產品，把擁有者位置佔下來。
+
+    function fbkSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function fbkEmail() {
+      return request.auth.token.email.lower();
+    }
+    function fbkIsAdmin(projectId) {
+      return fbkSignedIn()
+        && exists(/databases/$(database)/documents/feedback/$(projectId))
+        && fbkEmail() in get(/databases/$(database)/documents/feedback/$(projectId)).data.admins;
+    }
+
+    // 只存 uid，不存 email；只有擁有者本人讀得到（文件還不存在時誰都能確認「還沒有人佔」）。
+    // 掛件用的匿名登入也是 request.auth != null，所以這裡不能只看有沒有登入。
+    match /feedback-meta/owner {
+      allow read: if fbkSignedIn() && (resource == null || resource.data.uid == request.auth.uid);
+      allow create: if fbkSignedIn()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /feedback/{projectId} {
+      allow read: if fbkIsAdmin(projectId);
+      allow create: if fbkSignedIn()
+        && get(/databases/$(database)/documents/feedback-meta/owner).data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['ownerUid', 'admins', 'createdAt'])
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.admins == [fbkEmail()]
+        && request.resource.data.createdAt == request.time;
+      allow update: if fbkSignedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['admins'])
+        && request.resource.data.admins is list
+        && request.resource.data.admins.size() >= 1 && request.resource.data.admins.size() <= 50;
+      allow delete: if false;
+    }
+
+    match /feedback/{projectId}/items/{itemId} {
+      allow read, delete: if fbkIsAdmin(projectId);
+      // 管理員只改處理狀態與備註，回饋內容本身改不動
+      allow update: if fbkIsAdmin(projectId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'note', 'updatedAt']);
+      allow create: if request.auth != null
+        && exists(/databases/$(database)/documents/feedback/$(projectId))
+        && request.resource.data.keys().hasOnly(['v', 'projectId', 'page', 'url', 'kind', 'body', 'reporter',
+             'target', 'env', 'trail', 'network', 'errors', 'app', 'status', 'sentAt', 'openedAt',
+             'hasShot', 'authorUid', 'createdAt'])
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.projectId == projectId
+        && request.resource.data.status == 'new'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.body is string
+        && request.resource.data.body.size() > 0 && request.resource.data.body.size() <= 4000
+        && request.resource.data.kind in ['bug', 'idea', 'other']
+        && request.resource.data.reporter is string && request.resource.data.reporter.size() <= 40
+        && request.resource.data.page is string && request.resource.data.page.size() <= 300
+        && request.resource.data.trail is list && request.resource.data.trail.size() <= 30
+        && request.resource.data.network is list && request.resource.data.network.size() <= 50
+        && request.resource.data.errors is list && request.resource.data.errors.size() <= 20
+        && request.resource.data.hasShot is bool;
+    }
+
+    // 截圖另存一份：列表一次讀幾百則時不必連圖一起下載。
+    // 只有剛剛自己建的那則回饋，才能補上它的截圖。
+    match /feedback/{projectId}/shots/{itemId} {
+      allow read, delete: if fbkIsAdmin(projectId);
+      allow update: if false;
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['img', 'w', 'h', 'authorUid'])
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.img is string
+        && request.resource.data.img.size() <= 1000000
+        && get(/databases/$(database)/documents/feedback/$(projectId)/items/$(itemId)).data.authorUid == request.auth.uid;
+    }
+
+    // ─── 上版公告（release-notes.js）───
+    //   releases/{id}        已發布的，登入的人都讀得到（含掛件的匿名登入）。
+    //                        要限自家使用者，把 request.auth != null 換成你的白名單判斷。
+    //   release-drafts/{id}  草稿，只有產品管理員讀得到。跟已發布的分開放，規則和查詢都不會漏出草稿。
+    //   reads/{uid}          這個人看到哪一則了，只有本人讀寫。
+    function fbkReleaseText(d) {
+      return d.v == 1
+        && d.title is string && d.title.size() <= 80
+        && d.version is string && d.version.size() <= 40
+        && d.items is list && d.items.size() <= 20
+        && d.updatedAt == request.time;
+    }
+    match /feedback/{projectId}/releases/{releaseId} {
+      allow read: if request.auth != null;
+      // 發布時間一定是伺服器時間，之後改字也不能動：小圓點靠它判斷誰還沒看過
+      allow create: if fbkIsAdmin(projectId)
+        && request.resource.data.keys().hasOnly(['v', 'title', 'version', 'items', 'updatedAt', 'publishedAt'])
+        && fbkReleaseText(request.resource.data)
+        && request.resource.data.title.size() > 0 && request.resource.data.items.size() > 0
+        && request.resource.data.publishedAt == request.time;
+      allow update: if fbkIsAdmin(projectId)
+        && request.resource.data.keys().hasOnly(['v', 'title', 'version', 'items', 'updatedAt', 'publishedAt'])
+        && fbkReleaseText(request.resource.data)
+        && request.resource.data.title.size() > 0 && request.resource.data.items.size() > 0
+        && request.resource.data.publishedAt == resource.data.publishedAt;
+      allow delete: if fbkIsAdmin(projectId);
+    }
+    match /feedback/{projectId}/release-drafts/{releaseId} {
+      allow read, delete: if fbkIsAdmin(projectId);
+      allow create, update: if fbkIsAdmin(projectId)
+        && request.resource.data.keys().hasOnly(['v', 'title', 'version', 'items', 'updatedAt'])
+        && fbkReleaseText(request.resource.data);
+    }
+    match /feedback/{projectId}/reads/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && exists(/databases/$(database)/documents/feedback/$(projectId))
+        && request.resource.data.keys().hasOnly(['seenAt'])
+        && request.resource.data.seenAt is timestamp
+        && request.resource.data.seenAt <= request.time;
+      allow delete: if false;
+    }
+  }
+}

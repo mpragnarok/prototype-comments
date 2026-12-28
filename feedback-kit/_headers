@@ -1,0 +1,16 @@
+# Cloudflare Pages（輸出目錄 = feedback-kit）用。Netlify 只讀 repo 根目錄的 _headers，這份不影響它。
+
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: same-origin
+
+# 檢視頁：不讓別的網站用 iframe 包起來、不進搜尋引擎、每次都拿新版
+/dashboard/*
+  X-Frame-Options: DENY
+  X-Robots-Tag: noindex
+  Cache-Control: no-cache, must-revalidate
+
+# 掛件程式：各產品的網站跨網域 import，要開 CORS
+/src/*
+  Access-Control-Allow-Origin: *
+  Cache-Control: no-cache, must-revalidate

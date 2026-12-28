@@ -6,3 +6,10 @@
   Cache-Control: no-cache, must-revalidate
   # 跨網域 ES module import 必須；漏了別專案 consumer 會 CORS 失敗。
   Access-Control-Allow-Origin: *
+
+# feedback-kit（回饋掛件）一樣是跨網域 ES module import，CORS 與快取同 /src/*。
+/feedback-kit/src/*
+  Cache-Control: no-cache, must-revalidate
+  Access-Control-Allow-Origin: *
+/feedback-kit/dashboard/*
+  Cache-Control: no-cache, must-revalidate

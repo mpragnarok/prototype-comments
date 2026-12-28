@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>上版公告試用</title>
+<style>
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:#1d1f3d;font:16px/1.55 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif}
+/* 試用頁自己的切換，不是產品的一部分 */
+.try{display:flex;gap:4px;margin:10px 16px;padding:4px;border-radius:14px;background:#f0f0f4}
+.try a{flex:1;min-height:40px;display:flex;align-items:center;justify-content:center;border-radius:10px;color:#6b6c80;font-size:15px;font-weight:600;text-decoration:none}
+.try a[aria-current=page]{background:#fff;color:#1d1f3d;box-shadow:0 1px 4px rgba(20,22,60,.12)}
+html[data-fbk-release-unread] #tab-user::after{content:"";width:8px;height:8px;margin-left:6px;border-radius:50%;background:#c8323a}
+.app{max-width:760px;margin:0 auto}
+.app header{display:flex;align-items:center;justify-content:space-between;padding:8px 8px 8px 16px;border-top:1px solid #e4e4ec;border-bottom:1px solid #e4e4ec}
+.app header strong{font-size:17px}
+.app header button{min-height:44px;padding:0 12px;border:0;background:none;color:inherit;font:inherit;font-size:15px;cursor:pointer}
+.app ul{list-style:none;margin:0;padding:0 16px}
+.app li{padding:14px 0;border-bottom:1px solid #ececf2;color:#55566a}
+body.user #desk{display:none}
+body:not(.user) .app{display:none}
+</style>
+</head>
+<body>
+<nav class="try" aria-label="試用">
+  <a href="#write" id="tab-write">寫公告</a>
+  <a href="#user" id="tab-user">使用者看到的</a>
+</nav>
+<section id="desk"></section>
+<section class="app">
+  <header><strong>某個產品</strong><button type="button" id="menu-updates">更新</button></header>
+  <ul><li>第一筆資料</li><li>第二筆資料</li><li>第三筆資料</li><li>第四筆資料</li></ul>
+</section>
+<script type="module">
+  import { initReleaseNotes } from '../src/release-notes.js';
+  import { localAdapter } from '../src/adapters/local.js';
+  import { STYLES } from '../dashboard/view.js';
+  import { RELEASE_STYLES, renderReleases } from '../dashboard/releases.js';
+
+  document.head.append(Object.assign(document.createElement('style'), { textContent: STYLES + RELEASE_STYLES }));
+  const notes = initReleaseNotes({ projectId: 'demo', store: { type: 'local' }, trigger: '#menu-updates' });
+  // 發布或收回之後馬上重讀，切到「使用者看到的」就是最新的
+  const source = localAdapter({ projectId: 'demo' });
+  for (const k of ['publishRelease', 'updateRelease', 'unpublishRelease']) {
+    const run = source[k];
+    source[k] = async (...a) => { await run(...a); notes.refresh(); };
+  }
+  renderReleases(document.getElementById('desk'), source, { subtitle: '試用，只存在這個瀏覽器' });
+  function route() {
+    const user = location.hash === '#user';
+    document.body.classList.toggle('user', user);
+    document.getElementById('tab-user').setAttribute('aria-current', user ? 'page' : 'false');
+    document.getElementById('tab-write').setAttribute('aria-current', user ? 'false' : 'page');
+    scrollTo(0, 0);
+  }
+  addEventListener('hashchange', route);
+  route();
+</script>
+</body>
+</html>
