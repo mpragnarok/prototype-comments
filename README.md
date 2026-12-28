@@ -197,7 +197,7 @@ Collection path: `prototype-comments/{projectId}/comments/{commentId}`
 權威規則見本 repo 的 [`firestore.rules`](firestore.rules)（SSOT，部署到 `prototype-comments-27106`）。重點：
 
 - **Firebase config 不含任何 secret**。`apiKey` 只是 public identifier，安全靠 Rules + Authorized domains，不靠藏 config。
-- **讀取公開**：`allow read: if true`，有分享連結即可看留言。
+- **讀取要 Google 登入**：Email 已驗證的帳號都能看，不限公司帳號。只有分享連結、沒登入看不到留言。例外是 `jenny-ortho`，匿名身分也能讀。改了規則要 `make deploy-rules` 才會生效。
 - **寫入限公司帳號**：create / update / delete 都需通過 `isJubo()` — 已驗證（`email_verified`）的 `@jubo.health` Google 帳號，擋路人甲灌留言 / 亂 resolve。
 - **更新**：作者本人可改全部欄位；其他同事只能改協作型白名單欄位 `resolved` / `resolvedBy` / `resolvedByUid` / `resolvedAt` / `reactions` / `decision` / `decisionNote`（故 reviewer 也能 resolve / 取消解決）。
 - **刪除**：僅留言作者本人。

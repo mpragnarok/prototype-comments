@@ -1278,6 +1278,36 @@ const seedMark = (over = {}) => ({
     assert(again === 0, '同一段持續性的失敗只該說一次，跟著人一直跳就變成噪音');
   });
 
+  await test('沒登入被規則擋下：不跳錯誤；登入後自動重讀，登出就收掉', async () => {
+    const page = await fresh(browser, { user: null, init: { auth: 'google' }, seed: [seedMark({ id: 'a' })] });
+    const read = () => page.evaluate(() => ({
+      boxes: document.querySelectorAll('.em-box').length,
+      toast: document.querySelector('.em-toast')?.textContent || '',
+      subs: window.__fb.__state.snapListeners.size,
+    }));
+    // 真 SDK 被擋下後，那個訂閱就死了，之後不會再推資料。
+    const deny = () => page.evaluate(() => {
+      const fired = window.__fb.__failReads();
+      window.__fb.__state.snapListeners.clear();
+      return fired;
+    });
+    assert(await deny() === 1, '要有收下錯誤回呼的訂閱');
+    await page.waitForTimeout(200);
+    const out = await read();
+    await page.evaluate((u) => window.__fb.__setUser(u), USER);
+    await page.waitForTimeout(200);
+    const signedIn = await read();
+    await page.evaluate(() => { document.querySelectorAll('.em-toast').forEach((t) => { t.remove(); }); });
+    await page.evaluate(() => window.__fb.__setUser(null));
+    await deny();
+    await page.waitForTimeout(200);
+    const signedOut = await read();
+    await page.close();
+    assert(out.boxes === 0 && out.toast === '', `沒登入時應空白且不報錯：${JSON.stringify(out)}`);
+    assert(signedIn.boxes === 1 && signedIn.subs === 1, `登入後要重讀：${JSON.stringify(signedIn)}`);
+    assert(signedOut.boxes === 0 && signedOut.toast === '', `登出後要收掉：${JSON.stringify(signedOut)}`);
+  });
+
   await test('「標成已處理」寫不進去時，畫面上要說話（不能按了沒反應）', async () => {
     const page = await fresh(browser, { seed: [seedMark({ id: 'a' })], init: { auth: 'google' } });
     await page.evaluate(() => window.__fb.__failWrites());

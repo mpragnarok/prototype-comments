@@ -378,6 +378,9 @@ async function start(opts) {
     });
   }
 
+  // 目前這次訂閱是用誰的身分讀的。undefined＝還沒訂閱過，null＝沒登入。
+  let subscribedAs;
+
   fb.onAuthStateChanged(auth, (user) => {
     state.user = user;
     settleAuth();
@@ -389,6 +392,8 @@ async function start(opts) {
       announcedUser = user.uid;
       toast(`已登入：${user.displayName || user.email}`);
     }
+    // 規則要登入才能讀時，登入前的訂閱已經被擋掉、不會自己恢復，換了身分要重讀一次
+    if (subscribedAs !== undefined && subscribedAs !== (user?.uid ?? null)) subscribe();
     // 拿到 uid 之後才知道哪些是「自己的」，要重畫才會長出編輯／刪除
     if (state.marks.length) render();
   });
@@ -410,6 +415,7 @@ async function start(opts) {
 
   function subscribe() {
     state.unsub?.();
+    subscribedAs = state.user?.uid ?? null;
     const q = fb.query(col, fb.where('screenId', '==', page()));
     state.unsub = fb.onSnapshot(q, (snap) => {
       readFailureAnnounced = false;
@@ -419,6 +425,12 @@ async function start(opts) {
         .sort((a, b) => (a.createdAt?.toMillis?.() ?? 0) - (b.createdAt?.toMillis?.() ?? 0));
       render();
     }, (error) => {
+      // 沒登入被規則擋下是正常的，不是壞掉：不跳錯誤，只把畫面上的標記收掉，登入後會重讀。
+      if (error?.code === 'permission-denied' && !state.user) {
+        state.marks = [];
+        render();
+        return;
+      }
       // 靜默失敗＝「我標了但沒人收到」，所以一定要吭聲。
       console.error('[element-markup] 讀取標記失敗（多半是 Firestore rules 沒開 read）', error);
       if (readFailureAnnounced) return;
