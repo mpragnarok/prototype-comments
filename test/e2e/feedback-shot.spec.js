@@ -81,6 +81,7 @@ await test('擷取途中打得了字', async (page) => {
   await pick(page);
   await page.waitForFunction(() => log.clones > 0 && document.activeElement.id === 'fbk-body');
   await page.keyboard.type('abc');
+  assert(!await page.isVisible('.fbk-shot img'), '還沒擷取好，不能露出破圖圖示');
   const s = await page.evaluate(() => ({ text: document.getElementById('fbk-body').value, waiting: !document.querySelector('.fbk-shot .wait').hidden }));
   assert(s.text === 'abc' && s.waiting, JSON.stringify(s));
   await shotSrc(page);

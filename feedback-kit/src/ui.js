@@ -68,6 +68,7 @@ body.fbk-picking .fbk-bar{display:flex}
 .fbk-shot{margin-top:12px;border:1px solid #e4e4ec;border-radius:10px;padding:8px}
 .fbk-shot label{display:flex;gap:8px;align-items:center;font-size:13.5px;cursor:pointer}
 .fbk-shot img{display:block;width:100%;margin-top:8px;border-radius:6px;border:1px solid #eee}
+.fbk-shot img[hidden]{display:none}
 .fbk-shot .wait{margin:8px 0 0;color:#8a8b9c;font-size:13px}
 .fbk-note{margin:10px 0 0;color:#8a8b9c;font-size:12.5px}
 .fbk-note summary{cursor:pointer}
