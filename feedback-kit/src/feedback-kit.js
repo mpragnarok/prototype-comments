@@ -31,6 +31,7 @@ export const VERSION = '0.1.0';
 
 const LOCATION_EVENT = 'fbk:locationchange';
 const PATCH_FLAG = '__fbkLocationPatched';
+const SHOT_WAIT_MS = 10_000;   // 送出時最多等截圖多久
 
 /** SPA 用 pushState 換頁不會發 popstate；補一個事件，軌跡才記得到換頁。只 patch 一次、不解除。 */
 function patchHistory() {
@@ -98,7 +99,7 @@ export function initFeedbackKit(opts = {}) {
   const savedName = () => { try { return localStorage.getItem(NAME_KEY) || ''; } catch { return ''; } };
   const rememberName = (v) => { try { localStorage.setItem(NAME_KEY, v); } catch { /* 私密模式 */ } };
 
-  const state = { picking: false, pending: null, shot: undefined, shotJob: null, sending: false };
+  const state = { picking: false, pending: null, shot: undefined, shotJob: null, shotAbort: null, sending: false };
 
   function setPicking(on) {
     state.picking = on;
@@ -110,7 +111,8 @@ export function initFeedbackKit(opts = {}) {
     if (opts.screenshot === false) { ui.setShot('off'); state.shot = null; return; }
     state.shot = undefined;
     ui.setShot('wait');
-    const job = captureViewport({ maskSel, lib: opts.screenshotLib }).then((shot) => {
+    const abort = state.shotAbort = new AbortController();
+    const job = captureViewport({ maskSel, lib: opts.screenshotLib, signal: abort.signal }).then((shot) => {
       if (state.shotJob !== job) return;   // 使用者已經關掉、又開了另一則
       state.shot = shot;
       ui.setShot(shot);
@@ -140,8 +142,19 @@ export function initFeedbackKit(opts = {}) {
     state.pending = { target, page: page(), at: Date.now() };
     setPicking(false);
     if (node) ui.placeHover(node);   // 截圖時這個框會被排除，但讓使用者知道選中了哪裡
-    startShot();
     ui.openSheet({ whereText, savedName: savedName() });
+    startShot();
+  }
+
+  /** 等截圖好；最多等 SHOT_WAIT_MS，使用者關掉面板就立刻不等。 */
+  function waitForShot() {
+    const { shotJob, shotAbort } = state;
+    let timer;
+    return Promise.race([
+      shotJob,
+      new Promise((r) => { timer = setTimeout(r, SHOT_WAIT_MS); }),
+      new Promise((r) => shotAbort.signal.addEventListener('abort', r, { once: true })),
+    ]).finally(() => clearTimeout(timer));
   }
 
   function close() {
@@ -149,6 +162,8 @@ export function initFeedbackKit(opts = {}) {
     ui.placeHover(null);
     state.pending = null;
     state.shotJob = null;
+    state.shotAbort?.abort();
+    state.shotAbort = null;
   }
 
   // 側邊小標籤：滑鼠移過去、鍵盤選到就會拉出來，點一下直接開始。
@@ -187,15 +202,19 @@ export function initFeedbackKit(opts = {}) {
   ui.send.addEventListener('click', async () => {
     const body = ui.ta.value.trim();
     if (!body || !state.pending || state.sending) return;
+    const pending = state.pending;
     state.sending = true;
     ui.send.disabled = true;
     ui.err.hidden = true;
     const reporter = ui.name.value.trim();
     rememberName(reporter);
     try {
-      // 使用者打字通常比截圖久；萬一還沒好，最多再等 4 秒，等不到就不附
+      // 使用者打字通常比截圖久；萬一還沒好就等一下，等不到就不附
       if (ui.shotToggle.checked && state.shot === undefined && state.shotJob) {
-        await Promise.race([state.shotJob, new Promise(r => setTimeout(r, 4000))]);
+        ui.setSendWaiting(true);
+        await waitForShot();
+        if (state.pending !== pending) return;   // 等的時候使用者按了取消
+        ui.setSendWaiting(false);
       }
       const shot = ui.shotToggle.checked && state.shot ? state.shot : null;
       // 送出前再用畫面上現在的遮蔽區比對一次：記錄當下沒遮到的，這裡補上
@@ -235,6 +254,7 @@ export function initFeedbackKit(opts = {}) {
       ui.err.hidden = false;
       ui.send.disabled = false;
     } finally {
+      ui.setSendWaiting(false);
       state.sending = false;
     }
   });
@@ -247,6 +267,7 @@ export function initFeedbackKit(opts = {}) {
       document.removeEventListener('keydown', onKey);
       document.body.classList.remove('fbk-picking');
       clearTimeout(tabTimer);
+      state.shotAbort?.abort();
       ui.destroy();
     },
     _debug: { trail, network, errors, store },

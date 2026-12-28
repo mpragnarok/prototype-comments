@@ -59,6 +59,11 @@ jobs:
         run: npm run test:e2e:pickbar
         timeout-minutes: 3
 
+      # 填寫面板不能等截圖：先出現再擷取、途中能打字、截圖和遮蔽不變。要真的瀏覽器。
+      - name: e2e (feedback-kit 截圖不擋面板)
+        run: npm run test:e2e:feedbackshot
+        timeout-minutes: 3
+
       - name: e2e (element markup — CDN 直出檔案)
         run: npm run test:e2e:markup
         timeout-minutes: 5
