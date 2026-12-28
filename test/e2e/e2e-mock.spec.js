@@ -275,6 +275,138 @@ const seedComment = (over = {}) => ({ type: 'positional', screenId: 's1', x: 50,
     assert(left.bottom === '64px' && dflt.bottom === '64px', `兩者都應浮底 bottom:64px，實際 left=${left.bottom} default=${dflt.bottom}`);
   });
 
+  // ── 別人寫進資料庫的內容，不可以變成會執行的 HTML ──
+  async function openFresh(comments, { user = USER, deferAuth = false } = {}) {
+    const p = await browser.newPage({ viewport: { width: 375, height: 700 } });
+    await p.goto(`http://localhost:${PORT}/test/e2e/harness.html`);
+    await p.waitForFunction(() => window.__pcTest?.ready);
+    p.errors = [];
+    p.on('pageerror', e => p.errors.push(e.message));
+    await p.evaluate(async (init) => {
+      window.__fb = window.__pcTest.createMockFirebase(init);
+      await window.__pcTest.init(window.__fb);
+    }, { user, comments, deferAuth });
+    if (user) await p.evaluate(u => window.__fb.__setUser(u), user);
+    await p.waitForTimeout(150);
+    return p;
+  }
+
+  await test('表情名稱是 HTML 標籤 → 當成文字顯示，不執行', async () => {
+    const evil = '<img src=x onerror="window.__x=1">';
+    const p = await openFresh([seedComment({ id: 'r1', reactions: { [evil]: [{ uid: 'u2', name: 'B' }], '👍': [{ uid: 'u2', name: 'B' }] } })]);
+    await p.click('.pc-annotation[data-comment-id="r1"]');
+    await p.waitForSelector('.pc-popover .pc-reaction-chip');
+    await p.waitForTimeout(200);
+    const r = await p.evaluate(() => ({
+      ran: !!window.__x,
+      img: !!document.querySelector('.pc-reaction-chip img'),
+      texts: [...document.querySelectorAll('.pc-popover .pc-reaction-chip')].map(c => c.textContent),
+    }));
+    await p.close();
+    assert(!r.ran && !r.img, JSON.stringify(r));
+    assert(r.texts.includes('👍 1'), `正常表情要照舊顯示，實際 ${JSON.stringify(r.texts)}`);
+  });
+
+  await test('頭像網址夾帶事件屬性 → @ 選單不執行，正常頭像照舊顯示', async () => {
+    const ok = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+    const p = await openFresh([
+      seedComment({ id: 'r1', authorUid: 'z1', authorName: 'Zed', authorPhoto: 'x" onerror="window.__y=1' }),
+      seedComment({ id: 'r2', authorUid: 'z2', authorName: 'Zoe', authorPhoto: ok, y: 200 }),
+    ]);
+    await p.click('.pc-annotation[data-comment-id="r1"]');
+    await p.locator('.pc-popover .pc-textarea').first().pressSequentially('@Z');
+    await p.waitForSelector('.pc-mention-opt');
+    await p.waitForTimeout(200);
+    const r = await p.evaluate(() => ({
+      ran: !!window.__y,
+      srcs: [...document.querySelectorAll('.pc-mention-opt img')].map(i => i.getAttribute('src')),
+      names: [...document.querySelectorAll('.pc-mention-opt')].map(o => o.textContent),
+    }));
+    await p.close();
+    assert(!r.ran, 'authorPhoto 被當成 HTML 執行');
+    assert(r.srcs.includes(ok) && r.names.includes('Zoe'), JSON.stringify(r));
+  });
+
+  const setUser = async (p, user) => {
+    await p.evaluate(u => window.__fb.__setUser(u), user);
+    await p.waitForTimeout(150);
+  };
+
+  await test('沒登入看不到標註，換頁後也一樣；登入後看得到，登出就收掉', async () => {
+    const p = await openFresh([seedComment({ id: 'r1' })], { user: null, deferAuth: true });
+    const count = () => p.locator('.pc-annotation').count();
+    const changeScreen = async () => {
+      await p.evaluate(() => document.dispatchEvent(new CustomEvent('pc:screen-change')));
+      await p.waitForTimeout(100);
+    };
+    const seen = [await count()]; // 登入狀態還沒回來
+    await setUser(p, null);
+    seen.push(await count());
+    await changeScreen();
+    seen.push(await count());
+    await setUser(p, USER);
+    seen.push(await count());
+    await setUser(p, null);
+    await changeScreen();
+    seen.push(await count());
+    await p.close();
+    assert(JSON.stringify(seen) === '[0,0,0,1,0]', JSON.stringify(seen));
+  });
+
+  await test('換頁、登入登出都不會重複訂閱', async () => {
+    const p = await openFresh([seedComment({ id: 'r1' })], { user: null, deferAuth: true });
+    const listeners = () => p.evaluate(() => window.__fb.__state.snapListeners.size);
+    const changeScreen = async () => {
+      await p.evaluate(() => document.dispatchEvent(new CustomEvent('pc:screen-change')));
+      await p.waitForTimeout(100);
+    };
+    const seen = [];
+    await setUser(p, null);
+    await changeScreen(); await changeScreen();
+    seen.push(await listeners());
+    await setUser(p, USER);
+    await changeScreen(); await changeScreen();
+    seen.push(await listeners());
+    await setUser(p, null);
+    seen.push(await listeners());
+    await p.close();
+    // 沒登入不訂閱；登入後是本頁留言加全部留言清單。
+    assert(JSON.stringify(seen) === '[0,2,0]', JSON.stringify(seen));
+  });
+
+  await test('沒登入畫面空白不報錯；登出後不殘留留言內容', async () => {
+    const p = await openFresh([
+      seedComment({ id: 'r1', body: '診所內部意見' }),
+      seedComment({ id: 'n1', type: 'note', noteKey: 'UI::備註一', noteTag: 'UI', noteText: '備註一', body: '診所內部備註' }),
+    ], { user: null, deferAuth: true });
+    await p.evaluate(() => {
+      const row = document.createElement('div');
+      row.className = 'eng-note-row'; row.dataset.tag = 'UI'; row.dataset.text = '備註一';
+      document.body.appendChild(row);
+    });
+    const leaked = () => p.evaluate(() => document.body.textContent.includes('診所內部'));
+    const count = () => p.locator('.pc-annotation').count();
+    await setUser(p, null);
+    assert(await count() === 0 && !await leaked(), '訪客不該看到任何內容');
+    await setUser(p, USER);
+    assert(await count() === 1, '登入後要看得到');
+    // 每個會留下內容的地方都開過一次：備註串開了再收合、全部留言面板、留言框。
+    const click = sel => p.evaluate(q => document.querySelector(q).click(), sel);
+    const has = sel => p.evaluate(q => !!document.querySelector(q)?.textContent.includes('診所內部'), sel);
+    await click('.pc-note-comment-btn');
+    await click('.pc-note-comment-btn');
+    await click('#pc-panel-btn');
+    await click('.pc-annotation[data-comment-id="r1"]');
+    assert(await has('.pc-note-thread') && await has('#pc-panel'), '登入中，收合的備註串與面板都要有內容，這條才測得到東西');
+    await setUser(p, null);
+    const r = {
+      annotations: await count(), leaked: await leaked(), errors: p.errors,
+      note: await has('.pc-note-thread'), panel: await has('#pc-panel'),
+    };
+    await p.close();
+    assert(r.annotations === 0 && !r.leaked && !r.errors.length, JSON.stringify(r));
+  });
+
   await browser.close();
   server.close();
   console.log(`\n${pass} passed, ${fail} failed`);
