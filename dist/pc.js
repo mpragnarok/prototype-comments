@@ -1,4 +1,4 @@
-/* pc.js ef9f65c 2026-12-28T01:49:09Z */
+/* pc.js 4d5b23d 2026-12-28T02:07:26Z */
 const STYLES = `
 /* ── prototype-comments ──────────────────────────── */
 
@@ -6565,7 +6565,7 @@ function resolveDrawStore(persist) {
 
 // Build stamp: build.py rewrites this to the git short SHA when it bundles
 // dist/pc.js. Stays 'dev' when index.js is imported directly from source.
-export const PC_VERSION = 'ef9f65c';
+export const PC_VERSION = '4d5b23d';
 
 // ─── Firebase SDK (ESM, gstatic CDN) ────────────────────────────────────────
 const FB_VER = '12.13.0';
