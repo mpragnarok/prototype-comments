@@ -1,4 +1,4 @@
-// test/e2e/pick-bar.spec.js — 點選模式上方提示列（.fbk-bar）的排版
+// test/e2e/pick-bar.spec.js — 點選模式上方提示列（.fbk-bar）的排版，和填寫面板不被按鈕蓋住
 //
 //   node test/e2e/pick-bar.spec.js
 //   SHOTS=/tmp/shots node test/e2e/pick-bar.spec.js   # 順便截圖
@@ -73,6 +73,29 @@ await test('1280px：電腦版維持置中的單行膠囊', async () => {
   assert(m.bar.y === 12 && Math.abs(m.bar.x + m.bar.w / 2 - 640) < 1, s);
   assert(m.buttons.every(b => b.x >= m.text.right), s);
 });
+
+// 填寫面板打開時，回饋按鈕（和網頁自己放的同層標籤）不能蓋住面板裡的任何按鈕
+for (const [width, height] of [[320, 568], [390, 844], [1280, 800]]) {
+  await test(`${width}px：填寫面板的按鈕沒有被回饋按鈕蓋住`, async () => {
+    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 2 });
+    await page.goto(`http://127.0.0.1:${server.address().port}/feedback-kit/demo/index.html`);
+    await page.click('.fbk-fab');
+    await page.click('.fbk-bar button');   // 不指定位置
+    await page.fill('#fbk-body', '測試');
+    await page.locator('.fbk-btn.primary').scrollIntoViewIfNeeded();
+    if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `sheet-${width}.png`) });
+    const covered = await page.evaluate(() => [...document.querySelectorAll('.fbk-row button')].filter((b) => {
+      const r = b.getBoundingClientRect();
+      return [0.1, 0.5, 0.9].some((fx) => [0.1, 0.5, 0.9].some((fy) => {
+        const x = r.left + r.width * fx, y = r.top + r.height * fy;
+        // 圓角外側的角落會點到卡片本身，不算被蓋住
+        return !document.elementFromPoint(x, y)?.closest('.fbk-sheet');
+      }));
+    }).map((b) => b.textContent));
+    await page.close();
+    assert(!covered.length, `被蓋住：${covered.join('、')}`);
+  });
+}
 
 await browser.close();
 server.close();
