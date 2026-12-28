@@ -276,25 +276,16 @@ const seedComment = (over = {}) => ({ type: 'positional', screenId: 's1', x: 50,
   });
 
   // ── 別人寫進資料庫的內容，不可以變成會執行的 HTML ──
-  // denyAnon：模擬規則不准匿名讀（jenny-ortho）——沒登入的訂閱只收到錯誤、收不到資料。
-  async function openFresh(comments, { user = USER, deferAuth = false, denyAnon = false } = {}) {
+  async function openFresh(comments, { user = USER, deferAuth = false } = {}) {
     const p = await browser.newPage({ viewport: { width: 375, height: 700 } });
     await p.goto(`http://localhost:${PORT}/test/e2e/harness.html`);
     await p.waitForFunction(() => window.__pcTest?.ready);
     p.errors = [];
     p.on('pageerror', e => p.errors.push(e.message));
-    await p.evaluate(async ({ denyAnon, ...init }) => {
+    await p.evaluate(async (init) => {
       window.__fb = window.__pcTest.createMockFirebase(init);
-      if (denyAnon) {
-        const real = window.__fb.onSnapshot;
-        window.__fb.onSnapshot = (q, onChange, onError) => {
-          if (window.__fb.__state.user) return real(q, onChange, onError);
-          setTimeout(() => onError(new Error('permission-denied')), 0);
-          return () => {};
-        };
-      }
       await window.__pcTest.init(window.__fb);
-    }, { user, comments, deferAuth, denyAnon });
+    }, { user, comments, deferAuth });
     if (user) await p.evaluate(u => window.__fb.__setUser(u), user);
     await p.waitForTimeout(150);
     return p;
@@ -336,39 +327,30 @@ const seedComment = (over = {}) => ({ type: 'positional', screenId: 's1', x: 50,
     assert(r.srcs.includes(ok) && r.names.includes('Zoe'), JSON.stringify(r));
   });
 
-  await test('沒登入的訪客打開分享連結 → 看得到標註；登出後也還看得到', async () => {
-    const p = await openFresh([seedComment({ id: 'r1' })], { user: null, deferAuth: true });
-    const count = () => p.locator('.pc-annotation').count();
-    await p.evaluate(() => window.__fb.__setUser(null));
-    await p.waitForTimeout(150);
-    const guest = await count();
-    await p.evaluate(u => window.__fb.__setUser(u), USER);
-    await p.waitForTimeout(150);
-    await p.evaluate(() => window.__fb.__setUser(null));
-    await p.waitForTimeout(150);
-    const loggedOut = await count();
-    await p.close();
-    assert(guest === 1 && loggedOut === 1, `訪客 ${guest}、登出後 ${loggedOut}，都應為 1`);
-  });
-
   const setUser = async (p, user) => {
     await p.evaluate(u => window.__fb.__setUser(u), user);
     await p.waitForTimeout(150);
   };
 
-  await test('訪客點開標註 → 只能看，沒有 Resolve／回覆／刪除；已解決的仍標示由誰解決', async () => {
-    const p = await openFresh(
-      [seedComment({ id: 'r1', resolved: true, resolvedBy: '設計師 B' })], { user: null, deferAuth: true });
+  await test('沒登入看不到標註，換頁後也一樣；登入後看得到，登出就收掉', async () => {
+    const p = await openFresh([seedComment({ id: 'r1' })], { user: null, deferAuth: true });
+    const count = () => p.locator('.pc-annotation').count();
+    const changeScreen = async () => {
+      await p.evaluate(() => document.dispatchEvent(new CustomEvent('pc:screen-change')));
+      await p.waitForTimeout(100);
+    };
+    const seen = [await count()]; // 登入狀態還沒回來
     await setUser(p, null);
-    await p.click('.pc-annotation[data-comment-id="r1"]');
-    await p.waitForSelector('.pc-popover .pc-comment-item');
-    const r = await p.evaluate(() => ({
-      buttons: [...document.querySelectorAll('.pc-popover .pc-ci-actions button')].map(b => b.textContent),
-      by: document.querySelector('.pc-popover .pc-ci-resolved-by')?.textContent,
-      input: !!document.querySelector('.pc-popover textarea'),
-    }));
+    seen.push(await count());
+    await changeScreen();
+    seen.push(await count());
+    await setUser(p, USER);
+    seen.push(await count());
+    await setUser(p, null);
+    await changeScreen();
+    seen.push(await count());
     await p.close();
-    assert(!r.buttons.length && !r.input && r.by === '由 設計師 B 解決', JSON.stringify(r));
+    assert(JSON.stringify(seen) === '[0,0,0,1,0]', JSON.stringify(seen));
   });
 
   await test('換頁、登入登出都不會重複訂閱', async () => {
@@ -388,15 +370,15 @@ const seedComment = (over = {}) => ({ type: 'positional', screenId: 's1', x: 50,
     await setUser(p, null);
     seen.push(await listeners());
     await p.close();
-    // 訪客只有本頁留言一個；登入後多一個全部留言清單。
-    assert(JSON.stringify(seen) === '[1,2,1]', JSON.stringify(seen));
+    // 沒登入不訂閱；登入後是本頁留言加全部留言清單。
+    assert(JSON.stringify(seen) === '[0,2,0]', JSON.stringify(seen));
   });
 
-  await test('規則不准匿名讀 → 訪客畫面空白不報錯；登出後不殘留留言內容', async () => {
+  await test('沒登入畫面空白不報錯；登出後不殘留留言內容', async () => {
     const p = await openFresh([
       seedComment({ id: 'r1', body: '診所內部意見' }),
       seedComment({ id: 'n1', type: 'note', noteKey: 'UI::備註一', noteTag: 'UI', noteText: '備註一', body: '診所內部備註' }),
-    ], { user: null, deferAuth: true, denyAnon: true });
+    ], { user: null, deferAuth: true });
     await p.evaluate(() => {
       const row = document.createElement('div');
       row.className = 'eng-note-row'; row.dataset.tag = 'UI'; row.dataset.text = '備註一';

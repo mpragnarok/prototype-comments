@@ -908,16 +908,13 @@ export async function initPrototypeComments(opts = {}) {
 
     // Resolve / Unresolve toggle (root comments only) — D1: root 可 resolve 也可 unresolve
     if (isRootComment && onResolve) {
-      // 訪客只能看：沒登入按了也寫不進去，不給按鈕。
-      if (currentUser) {
-        const resolveBtn = el('button', 'pc-ci-action resolve');
-        resolveBtn.textContent = c.resolved ? '↩ 取消解決' : '✓ Resolve';
-        resolveBtn.onclick = async () => {
-          await onResolve(!c.resolved);
-          if (onUpdated) onUpdated();
-        };
-        acts.appendChild(resolveBtn);
-      }
+      const resolveBtn = el('button', 'pc-ci-action resolve');
+      resolveBtn.textContent = c.resolved ? '↩ 取消解決' : '✓ Resolve';
+      resolveBtn.onclick = async () => {
+        await onResolve(!c.resolved);
+        if (onUpdated) onUpdated();
+      };
+      acts.appendChild(resolveBtn);
       if (c.resolved && c.resolvedBy) {
         const by = el('span', 'pc-ci-resolved-by');
         by.textContent = `由 ${c.resolvedBy} 解決`;
@@ -1222,6 +1219,8 @@ export async function initPrototypeComments(opts = {}) {
   // ── Firestore Subscription ─────────────────────────────────────────────────
   function subscribe() {
     if (unsub) { unsub(); unsub = null; }
+    // 登入才能看留言。啟動和換頁都會走到這裡，登入後 onAuthStateChanged 會再叫一次。
+    if (!currentUser) return;
 
     const mode = getMode();
     let q;
@@ -1670,14 +1669,12 @@ export async function initPrototypeComments(opts = {}) {
       comments    = [];
       allComments = [];
       closePanel();
-      // 已經畫出來的留言也要清掉：規則不准匿名讀時，不會有下一次 snapshot 來蓋掉它。
+      // 已經畫出來的留言也要清掉：登出後不再訂閱，不會有下一次 snapshot 來蓋掉它。
       closeAllPopovers();
       document.querySelectorAll('.pc-reaction-users, .pc-mention-pop').forEach(e => { e.remove(); });
       if (panel.el) panel.el.replaceChildren();
       noteModule.refresh({ updateThreads: true });
       renderAnnotations();
-      // 有分享連結就能看：沒登入也要訂閱。規則不准匿名讀的專案會走 onError，畫面維持空白。
-      subscribe();
     }
   });
 
