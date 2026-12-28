@@ -46,7 +46,8 @@ body.fbk-picking .fbk-bar{display:flex}
   font-family:inherit;font-size:13.5px;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap}
 .fbk-btn.primary{background:${accent};border-color:${accent};color:#fff}
 .fbk-btn[disabled]{opacity:.5;cursor:default}
-.fbk-sheet{position:fixed;z-index:${Z + 3};inset:0;display:none;align-items:flex-end;justify-content:center;
+/* 要高過回饋按鈕（Z + 900），不然手機上按鈕會蓋住「送出」 */
+.fbk-sheet{position:fixed;z-index:${Z + 950};inset:0;display:none;align-items:flex-end;justify-content:center;
   background:rgba(20,22,40,.28);font:400 15px/1.55 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif}
 .fbk-sheet.show{display:flex}
 @media(min-width:720px){.fbk-sheet{align-items:center}}
@@ -67,6 +68,7 @@ body.fbk-picking .fbk-bar{display:flex}
 .fbk-shot{margin-top:12px;border:1px solid #e4e4ec;border-radius:10px;padding:8px}
 .fbk-shot label{display:flex;gap:8px;align-items:center;font-size:13.5px;cursor:pointer}
 .fbk-shot img{display:block;width:100%;margin-top:8px;border-radius:6px;border:1px solid #eee}
+.fbk-shot img[hidden]{display:none}
 .fbk-shot .wait{margin:8px 0 0;color:#8a8b9c;font-size:13px}
 .fbk-note{margin:10px 0 0;color:#8a8b9c;font-size:12.5px}
 .fbk-note summary{cursor:pointer}
@@ -229,12 +231,13 @@ export function mountUI({ label, accent, placement: placementOpts }) {
     sheet.classList.add('show');
     setTimeout(() => ta.focus(), 30);
   }
+  function setSendWaiting(on) { send.textContent = on ? '正在附上畫面…' : '送出'; }
   function closeSheet() { sheet.classList.remove('show'); }
   ta.addEventListener('input', () => { send.disabled = !ta.value.trim(); });
 
   return {
     fab, placement, shield, hover, bar, noTarget, cancelPick, sheet, ta, name, shotToggle, send, cancel, err,
-    toast, placeHover, selectedKind, setShot, openSheet, closeSheet,
+    toast, placeHover, selectedKind, setShot, setSendWaiting, openSheet, closeSheet,
     destroy() {
       for (const n of [style, fab, shield, hover, bar, sheet]) n.remove();
       document.querySelector('.fbk-toast')?.remove();

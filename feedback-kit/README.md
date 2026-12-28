@@ -213,11 +213,13 @@ npm run test:feedbackkit
 #  app.jsdom.mjs        檢視頁：設定 → 登入 → 建產品 → 加管理員
 #  setup-link.spec.mjs  帶到手機：設定和連結互轉、密鑰不放進連結
 #  releases.spec.mjs    公告：文字格式、長度檢查
-#  release-draft.spec.mjs  存草稿的指令：只寫草稿、不覆蓋、敏感內容擋下（假伺服器，不連外）
+#  release-draft.spec.mjs  寫公告的指令：預設只寫草稿、--publish 才發布、不覆蓋、敏感內容擋下（假伺服器，不連外）
 npm run test:e2e:releases
 #  上版公告整條流程，真的瀏覽器
 npm run test:e2e:setuplink
 #  帶到手機：QR code 截圖解碼、手機帶入設定、換設定前先問
+npm run test:e2e:feedbackshot
+#  截圖：面板先出現、擷取途中能打字、分段擷取和一次做完一樣、病人資料是灰塊
 ```
 
 截圖要在真的瀏覽器裡才拍得出來，jsdom 只測得到「拍不到時照常送出」與遮蔽邏輯。
@@ -226,6 +228,9 @@ Firestore 規則與 Supabase SQL 沒有自動測試，部署後用匿名與非�
 ## 已知限制
 
 - 截圖：`position:fixed` 的頁首捲動後可能不在截圖裡；跨網域且沒開 CORS 的圖片會留白。
+- 截圖在填寫面板出現後分段擷取，內容多或裝置慢時要幾秒。太快按送出最多等 10 秒，等不到就不附圖。
+  擷取途中頁面內容剛好更新，截圖可能混到新舊內容。
+- 分段靠 modern-screenshot 4.7.0 的 `onCloneEachNode` 和它的隱藏框架，升級套件要重跑 `test:e2e:feedbackshot`。
 - 連線紀錄只記掛上之後的；WebSocket 不記。
 - 遮蔽是比對畫面上遮蔽區的字加上數字規則：不在遮蔽區、也不像數字的姓名（例如 API 回傳、但畫面沒顯示的名字）
   出現在錯誤訊息裡時擋不住。病人資料請盡量不要寫進錯誤訊息。
