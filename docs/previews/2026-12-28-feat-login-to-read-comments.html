@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>計畫：登入才能讀留言</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#FAF9F5;color:#141413;font:16px/1.7 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif;padding:32px 18px 64px}main{max-width:760px;margin:0 auto}h1{font-size:27px;line-height:1.3;margin:0 0 10px}h2{font-size:20px;margin:36px 0 8px}.gate{display:inline-block;background:#D97757;font-size:14px;font-weight:600;padding:4px 12px;border-radius:6px}.tbl{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px;background:#fff}th,td{border:1px solid #D6D2C8;padding:9px 12px;text-align:left;vertical-align:top}th{background:#ECEAE4}code,pre{font:13px/1.6 ui-monospace,Menlo,monospace;overflow-wrap:anywhere;white-space:pre-wrap}pre{background:#fff;border:1px solid #D6D2C8;padding:12px;border-radius:8px}</style></head>
+<body><main>
+<h1>資料庫規則改成登入才能讀留言</h1>
+<p>2026-12-28，共用的留言資料庫 <code>prototype-comments-27106</code>。</p>
+<span class="gate">Mina 2026-12-28 同意，選「Google 登入才能讀」</span>
+<h2>問題</h2>
+<p>PR 92 讓畫面上要登入才看得到標註，但資料庫本身仍公開可讀。2026-12-28 實際測過：不登入直接向線上資料庫讀一個不存在的專案，會被放行；讀 <code>jenny-ortho</code> 會被擋下。</p>
+<h2>方案比較</h2>
+<div class="tbl"><table><tr><th>方案</th><th>擋得住誰</th><th>代價</th></tr>
+<tr><td><b>Google 登入才能讀（建議）</b></td><td>所有沒用 Google 登入的人</td><td>匿名標記的頁面看不到標記；留言報告工具要改</td></tr>
+<tr><td>匿名身分也算登入</td><td>只擋完全沒帶身分的讀取。懂技術的人能自己取得匿名身分</td><td>影響較小，但保護很弱</td></tr>
+<tr><td>維持公開</td><td>擋不住</td><td>無</td></tr></table></div>
+<p>三個方案都不改 <code>jenny-ortho</code> 現有的規則。「Google 登入」指任何 Email 已驗證的帳號，不限公司帳號，和現在能留言的條件相同。</p>
+<h2>規則</h2>
+<pre>- allow read: if projectId != 'jenny-ortho' || request.auth != null;
++ allow read: if isSignedIn()
++   || (projectId == 'jenny-ortho' && request.auth != null);</pre>
+<h2>會受影響的用法</h2>
+<ul>
+<li><b>同事打開分享連結：</b>要先登入 Google 才看得到標註。</li>
+<li><b>免登入的「給回饋」標記</b>（<code>user-feedback-markup.js</code> 的匿名模式）：用共用資料庫、又不是 <code>jenny-ortho</code> 的頁面，仍然送得出去，但看不到已經標過的框。有沒有這種頁面在用，從 repo 查不到。</li>
+<li><b>留言報告工具</b>（prototype-skills 的 <code>05-comment-report.js</code>）：現在免登入讀取，讀共用資料庫會失敗，要改成帶本機的 gcloud 身分。</li>
+<li><b>不受影響：</b>自己另開 Firebase 專案的頁面、feedback-kit 的回饋，以及用 gcloud 身分收回饋的本機程式。</li>
+</ul>
+<h2>要改的檔案</h2>
+<ul>
+<li><code>firestore.rules</code>、README 的安全性說明。</li>
+<li><code>src/user-feedback-markup.js</code>：現在只在打開頁面時讀一次，之後才登入的人會一直看不到標記。改成登入後重讀，沒登入時不跳錯誤提示。</li>
+<li>測試：用 Firestore 模擬器測沒登入、匿名、Google 登入和 <code>jenny-ortho</code>；標記的登入後重讀加進 e2e。</li>
+<li>prototype-skills：<code>05-comment-report.js</code> 與說明，另開 PR。</li>
+</ul>
+<h2>上線順序</h2>
+<ol>
+<li>合併 PR 92 和這次的 PR。合併不會更新線上規則。</li>
+<li>更新報告工具。</li>
+<li>在 Mac 的 repo 裡、用有權限的 Firebase 帳號跑 <code>make deploy-rules</code>，規則才會生效。</li>
+<li>再測一次：不登入應該被擋，登入後看得到標註。</li>
+</ol>
+<p>要還原的話，把規則改回來再部署一次即可，留言資料不會動到。</p>
+</main></body></html>
