@@ -13,7 +13,7 @@
  *   shot(id) → { img } | null
  *   update(id, { status?, note? })
  *
- * 上版公告另外一組（目前 firebase 與 local 有）：使用者 publishedReleases() / lastSeen() / markSeen(ms)，
+ * 上版公告另外一組（目前 firebase 與 local 有）：使用者 publishedReleases(最多幾則) / lastSeen() / markSeen(ms)，
  * 檢視頁 listReleases() / saveDraft / deleteDraft / publishRelease / updateRelease / unpublishRelease。
  * 沒有這一組的接法，檢視頁不顯示「公告」。說明見 ../../docs/releases.md。
  *

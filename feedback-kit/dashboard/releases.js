@@ -71,8 +71,7 @@ export const RELEASE_STYLES = `${releaseStyles()}
 .fd .rel-samples .btn{min-height:36px;padding:0 12px}
 .fd .rel-more{margin-top:14px;color:var(--soft);font-size:14px}
 .fd .rel-more summary{min-height:32px;cursor:pointer}
-.fd .rel-look{border:1px solid var(--line);border-radius:16px;padding:14px 20px 4px;box-shadow:0 4px 18px rgba(20,22,60,.07)}
-.fd .rel-look .fbr-rel{padding:0 0 12px}
+.fd .rel-look{border:1px solid var(--line);border-radius:16px;padding:4px 20px 4px;box-shadow:0 4px 18px rgba(20,22,60,.07)}
 .fd .rel-look.ghost .fbr-rel{opacity:.45}
 .fd .rel-cap{display:flex;gap:8px;align-items:center;margin:0 0 8px;color:var(--soft);font-size:14px;font-weight:600}
 .fd .rel-cap .pill{font-weight:600;background:#fff4df;color:#8a5a00}
@@ -190,7 +189,7 @@ export function renderReleases(root, source, { subtitle = '' } = {}) {
     lookTag.hidden = !blank && !exampleLeft();
     if (!data) return;   // 太長：留著上一個預覽，存的時候會說哪裡太長
     look.replaceChildren(releaseView({ ...(blank ? GHOST : { ...data, title: data.title || '（標題）' }),
-      version: data.version, publishedAt: current()?.publishedAt || Date.now() }));
+      publishedAt: current()?.publishedAt || Date.now() }, { open: true }));
   }
   function changed() { say(''); closeAsk(); paintLook(); paintBar(); }
 

@@ -9,7 +9,9 @@
 不知道怎麼寫就按「套用範例」再改。範例的字沒改完不能發布，免得把編的內容發出去。
 從別的地方貼好幾行進來會自動拆成一格一格，行首寫「新增：」「改進：」「修好：」會自己選好種類。
 
-使用者打開時，最新和沒看過的整則顯示，舊的收成一行，點了才展開。
+使用者打開時只列標題和發布日期（最新一則也收著），沒看過的標「新」；點標題展開內容，一次開一則。
+一次列 10 則，按「看更早的公告」可以一直看到最早一則。所以**標題要一看就知道主題**，細節寫在內容。
+`version` 不顯示給使用者，只留在資料裡，給 `--last` 找起點用。
 
 **先部署、後發布。** 合併不等於上線，先發的話，使用者照著公告找，畫面上還沒有那個東西。
 
@@ -119,11 +121,11 @@ const notes = initReleaseNotes({ projectId, store, trigger: '#menu-updates' });
 - 規則在 `backends/firestore.feedback.rules` 最下面。**已經部署過舊規則的要再部署一次**，不然檢視頁的「公告」會說沒有權限。
 - 改規則後跑 `test/releases.rules.mjs`（要模擬器，跑法寫在檔頭）。
 
-自己寫的接法要有 `publishedReleases()`（新的在前，`publishedAt` 是毫秒）、`lastSeen()`、`markSeen(毫秒)`；
+自己寫的接法要有 `publishedReleases(最多幾則)`（新的在前，`publishedAt` 是毫秒；不理會參數、全部回傳也可以，但自己固定截在幾則的話，使用者就看不到更早的）、`lastSeen()`、`markSeen(毫秒)`；
 檢視頁另外要 `listReleases()`、`saveDraft`、`deleteDraft`、`publishRelease`、`updateRelease`、`unpublishRelease`，參考 `src/adapters/local.js`。
 
 ## 還沒做
 
 - 「你回報的這件改好了」：回饋送出後本人讀不回來，要另外寫一份只有本人讀得到的回覆。
 - Supabase、自己的 API、Flutter 版。
-- 開著不動的分頁不會自己去問有沒有新公告，重新整理或呼叫 `refresh()` 才會。
+- 開著不動的分頁，小圓點不會自己亮，重新整理或呼叫 `refresh()` 才會。點開「更新」時會重讀，內容一定是最新的。

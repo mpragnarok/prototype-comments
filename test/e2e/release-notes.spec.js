@@ -62,7 +62,7 @@ await test('手機第一眼：直接能寫、發布鍵和成品都在同一個�
   await page.goto(URL_);
   await page.reload();
   await page.waitForSelector('#rel-title');
-  for (const sel of ['#rel-title', '#rel-publish', '.rel-samples', '.rel-look h3']) {
+  for (const sel of ['#rel-title', '#rel-publish', '.rel-samples', '.rel-look .fbr-title']) {
     const r = await page.locator(sel).boundingBox();
     assert(r && r.y >= 0 && r.y + r.height <= 664, `${sel} 要不用捲就看得到：${JSON.stringify(r)}`);
   }
@@ -170,7 +170,7 @@ await test('改已發布的字不會再亮；沒存的修改換一則會先問',
   await page.waitForTimeout(150);
   assert(!(await hasDot()), '改字不該再打擾一次');
 });
-await test('再發一則：又亮；最新的整則打開，舊的收成一行；收回就不見', async () => {
+await test('再發一則：又亮；兩則都只列標題，點了才看內容；收回就不見', async () => {
   await writer();
   await page.click('#rel-new');
   await fillIn('第二則', '小問題');
@@ -178,12 +178,18 @@ await test('再發一則：又亮；最新的整則打開，舊的收成一行�
   await user();
   await page.waitForSelector('html[data-fbk-release-unread]');
   await page.click('#menu-updates');
-  assert(await page.locator('.fbr-panel .fbr-rel').count() === 1);
-  assert((await page.textContent('.fbr-panel .fbr-rel')).includes('第二則'));
-  const old = page.locator('.fbr-panel .fbr-old');
-  assert(await old.count() === 1 && !(await old.locator('li').first().isVisible()), '舊的先收起來');
-  await old.locator('summary').click();
-  assert(await old.locator('li').first().isVisible(), '點了就打開');
+  await page.waitForSelector('.fbr-panel .fbr-rel');
+  const rows = page.locator('.fbr-panel .fbr-rel');
+  assert(JSON.stringify(await rows.locator('.fbr-title').allTextContents()) === '["第二則","改過的標題"]');
+  assert(await page.locator('.fbr-panel li:visible').count() === 0, '最新一則也先收著');
+  assert(await page.locator('.fbr-new').count() === 1 && await rows.first().locator('.fbr-new').count() === 1, '只有沒看過的標「新」');
+  await rows.first().locator('summary').click();
+  assert((await page.locator('.fbr-panel li:visible').allTextContents()).join().includes('小問題'), '點了就打開');
+  await rows.nth(1).locator('summary').click();
+  assert(!(await rows.first().locator('li').first().isVisible()) && await rows.nth(1).locator('li').first().isVisible(), '一次只開一則');
+  assert(await rows.nth(1).locator('ul').evaluate(n => getComputedStyle(n).listStyleType) === 'none', '不要多出黑點');
+  await rows.nth(1).locator('summary').click();
+  assert(await page.locator('.fbr-panel li:visible').count() === 0, '再點一次收起');
   await page.click('.fbr-x');
   await writer();
   await page.click('#rel-unpublish');
@@ -209,27 +215,122 @@ await test('手機寬度：面板從下面出來，兩邊都不會左右捲', as
   await page.click('.list .row');
   assert(await fits(), '編輯頁不能左右捲');
 });
-await test('讀不到時不亮、不弄壞網頁，點開可以再試', async () => {
+
+// ─── 很多則、重讀、讀不到：用假的接法控制資料 ───
+/** 開一份只有面板的頁面。window.src 可以從測試裡改：rows、down（讀不到）、slow（毫秒） */
+async function mount(count, seen = Infinity) {
   await page.goto(URL_);
-  const text = await page.evaluate(async () => {
+  await page.evaluate(async ([count, seen]) => {
     const { initReleaseNotes } = await import('/feedback-kit/src/release-notes.js');
-    let down = true;
-    const boom = async () => { if (down) throw Object.assign(new Error('x'), { code: 'unavailable' }); return []; };
-    const n = initReleaseNotes({ projectId: 'b', store: { publishedReleases: boom, lastSeen: async () => 0, markSeen: async () => {} } });
-    await new Promise(r => setTimeout(r, 50));
-    const unread = n.unread;
-    document.querySelector('.fbr-btn').click();
-    await new Promise(r => setTimeout(r, 50));
-    const panel = document.querySelectorAll('.fbr-panel')[1];
-    const failed = panel.textContent;
-    down = false;
-    panel.querySelector('.fbr-retry').click();
-    await new Promise(r => setTimeout(r, 50));
-    const after = panel.textContent;
-    n.destroy();
-    return { unread, failed, after, left: document.querySelectorAll('.fbr-btn').length };
-  });
-  assert(text.unread === false && text.failed.includes('讀不到') && text.after.includes('還沒有更新公告') && text.left === 0, JSON.stringify(text));
+    const row = (n) => ({ id: `r${n}`, title: `第 ${n} 則`, version: 'v9', items: [{ kind: 'new', text: `內容 ${n}` }], publishedAt: n * 864e5 });
+    window.row = row;
+    window.src = { rows: Array.from({ length: count }, (_, i) => row(count - i)), down: false, slow: 0, marked: [], calls: 0 };
+    window.kit?.destroy();
+    window.kit = initReleaseNotes({ projectId: 'b', store: {
+      publishedReleases: async (n) => {
+        src.calls++;
+        await new Promise(r => setTimeout(r, src.slow));
+        if (src.down) throw Object.assign(new Error('x'), { code: 'unavailable' });
+        return src.rows.slice(0, n);
+      },
+      lastSeen: async () => (seen === null ? 9e15 : seen), markSeen: async (at) => { src.marked.push(at); },
+    } });
+    await new Promise(r => setTimeout(r, 30));
+  }, [count, seen === Infinity ? null : seen]);
+}
+const panel = () => page.locator('.fbr-panel[open]');
+const titles = () => panel().locator('.fbr-title').allTextContents();
+const openKit = async () => { await page.click('.fbr-btn'); await page.waitForFunction(() => !document.querySelector('.fbr-panel[open]')?.textContent.includes('載入中')); };
+const more = () => panel().locator('.fbr-foot button');
+const waitTitles = (n) => page.waitForFunction((n) => document.querySelectorAll('.fbr-panel[open] .fbr-title').length === n, n);
+
+await test('剛好 10 則：全部列出，沒有「看更早的公告」', async () => {
+  await mount(10);
+  await openKit();
+  assert((await titles()).length === 10);
+  assert(await panel().locator('.fbr-foot').count() === 0);
+  assert(!(await panel().textContent()).includes('v9'), '只顯示發布日期，不顯示版本');
+});
+await test('25 則：一次多 10 則，直到最早一則；畫面停在原位，打開的那則還開著', async () => {
+  await mount(25);
+  await openKit();
+  assert((await titles()).length === 10 && await more().textContent() === '看更早的公告');
+  await panel().locator('summary').nth(8).click();
+  await page.evaluate(() => { src.slow = 150; });
+  await more().scrollIntoViewIfNeeded();
+  const top = await panel().evaluate(n => n.scrollTop);
+  await more().click();
+  assert(await more().isDisabled() && await more().textContent() === '載入中…', '載入中不能重複按');
+  assert((await titles()).length === 10, '上面的照樣看得到');
+  await waitTitles(20);
+  assert(Math.abs(await panel().evaluate(n => n.scrollTop) - top) <= 1, '畫面不能跳');
+  assert(await panel().locator('details[open]').count() === 1 && await panel().locator('details').nth(8).evaluate(n => n.open));
+  await more().click();
+  await waitTitles(25);
+  const all = await titles();
+  assert(new Set(all).size === 25 && all[0] === '第 25 則' && all[24] === '第 1 則', '不重複、不漏列');
+  assert(await more().count() === 0 && (await panel().locator('.fbr-foot').textContent()) === '已經是最早的公告');
+  await panel().locator('.fbr-x').click();
+  await openKit();
+  assert((await titles()).length === 10 && await panel().locator('details[open]').count() === 0, '重新打開從頭開始');
+});
+await test('更早的讀不到：說明原因，列出來的還在；再試一次就接上', async () => {
+  await mount(11);
+  await openKit();
+  await page.evaluate(() => { src.down = true; });
+  await more().click();
+  await page.waitForSelector('.fbr-panel[open] .fbr-foot:has-text("現在讀不到更早的公告。")');
+  assert((await titles()).length === 10);
+  await page.evaluate(() => { src.down = false; });
+  assert(await more().textContent() === '再試一次');
+  await more().click();
+  await waitTitles(11);
+  assert((await panel().textContent()).includes('已經是最早的公告'));
+});
+await test('每次打開都重讀：開著頁面時才發布的也看得到，並標「新」', async () => {
+  await mount(1, 864e5);
+  await page.evaluate(() => { src.rows.unshift(row(2)); });
+  await openKit();
+  assert(JSON.stringify(await titles()) === '["第 2 則","第 1 則"]');
+  assert(await panel().locator('.fbr-new').count() === 1);
+  assert(JSON.stringify(await page.evaluate(() => src.marked)) === `[${2 * 864e5}]`);
+});
+await test('查看更早的之後，「新」還留著', async () => {
+  await mount(12, 11 * 864e5);
+  await openKit();
+  await more().click();
+  await waitTitles(12);
+  assert(await panel().locator('.fbr-new').count() === 1);
+});
+await test('關掉上面那則長的，點的標題不會跑出畫面', async () => {
+  await mount(10);
+  await page.evaluate(() => { src.rows[0].items = Array.from({ length: 20 }, (_, i) => ({ kind: 'new', text: `很長 ${i}` })); });
+  await openKit();
+  await panel().locator('summary').nth(0).click();
+  const target = panel().locator('summary').nth(1);
+  await target.scrollIntoViewIfNeeded();
+  const y = (await target.boundingBox()).y;
+  await target.click();
+  const after = (await target.boundingBox()).y;
+  const head = await panel().locator('.fbr-head').boundingBox();
+  assert(after >= head.y + head.height - 1 && after <= y + 1, `${y} → ${after}`);
+});
+await test('往下捲時，標題列蓋得住下面的箭頭', async () => {
+  await mount(10);
+  await openKit();
+  assert(await panel().locator('.fbr-head').evaluate(n => getComputedStyle(n).zIndex) === '1');
+});
+await test('讀不到時不亮、不弄壞網頁，點開說明原因，可以再試', async () => {
+  await mount(0);
+  await page.evaluate(() => { src.down = true; });
+  await openKit();
+  await page.waitForSelector('.fbr-panel[open]:has-text("現在讀不到更新內容。")');
+  assert(!(await page.evaluate(() => kit.unread)));
+  await page.evaluate(() => { src.down = false; });
+  await page.click('.fbr-panel[open] .fbr-retry');
+  await page.waitForSelector('.fbr-panel[open]:has-text("還沒有更新公告")');
+  await page.evaluate(() => kit.destroy());
+  assert(await page.locator('.fbr-btn').count() === 0);
 });
 await test('檢視頁：回饋和公告切來切去，寫到一半的字還在；不支援的資料庫不顯示公告', async () => {
   await page.setViewportSize({ width: 1100, height: 760 });
