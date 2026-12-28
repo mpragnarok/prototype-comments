@@ -229,12 +229,13 @@ export function mountUI({ label, accent, placement: placementOpts }) {
     sheet.classList.add('show');
     setTimeout(() => ta.focus(), 30);
   }
+  function setSendWaiting(on) { send.textContent = on ? '正在附上畫面…' : '送出'; }
   function closeSheet() { sheet.classList.remove('show'); }
   ta.addEventListener('input', () => { send.disabled = !ta.value.trim(); });
 
   return {
     fab, placement, shield, hover, bar, noTarget, cancelPick, sheet, ta, name, shotToggle, send, cancel, err,
-    toast, placeHover, selectedKind, setShot, openSheet, closeSheet,
+    toast, placeHover, selectedKind, setShot, setSendWaiting, openSheet, closeSheet,
     destroy() {
       for (const n of [style, fab, shield, hover, bar, sheet]) n.remove();
       document.querySelector('.fbk-toast')?.remove();
