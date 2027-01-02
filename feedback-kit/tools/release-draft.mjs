@@ -4,19 +4,20 @@
  * 要不要用 --publish 由產品自己的發版流程決定，沒寫的產品一律只存草稿。
  *
  *   node feedback-kit/tools/release-draft.mjs \
- *     --firebase-project <gcp 專案> --project <產品 projectId> --id <版本或 commit> --file <json | -> [--publish] [--dry-run]
+ *     --firebase-project <gcp 專案> --project <產品 projectId> --id <版本或 commit> --file <json | -> [--replace <上次存的 json>] [--publish] [--dry-run]
  *   node feedback-kit/tools/release-draft.mjs --firebase-project <gcp 專案> --project <產品 projectId> --last
  *
  * 走 Firestore REST 用的是 IAM 權限，會繞過 Firestore 規則：規則擋的東西這裡要自己擋，
- * 寫入只有兩種：新增一則 release-drafts，或（--publish）新增一則 releases。兩種都不覆蓋。流程見 ../docs/releases.md。
+ * 寫入只有兩種：新增一則 release-drafts，或（--publish）新增一則 releases。已經有的都不覆蓋。
+ * 唯一的例外是 --replace：草稿跟上次存的檔案一字不差，代表沒有人改過，才可以換掉。流程見 ../docs/releases.md。
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { RELEASE_KINDS, isExample, buildRelease, missingToPublish } from '../src/release-format.js';
 
-const USAGE = '用法：release-draft.mjs --firebase-project <gcp 專案> --project <產品> --id <代號> --file <json 或 -> [--publish] [--dry-run]；或只給前兩個參數加 --last';
+const USAGE = '用法：release-draft.mjs --firebase-project <gcp 專案> --project <產品> --id <代號> --file <json 或 -> [--replace <上次存的 json>] [--publish] [--dry-run]；或只給前兩個參數加 --last';
 
 /** 可以直接給人看的錯誤。其他例外的訊息可能夾著 token 或檔案內容，一律不印。 */
 class Stop extends Error {}
@@ -34,14 +35,15 @@ export function readArgs(argv) {
   let values;
   try {
     ({ values } = parseArgs({ args: argv, options: {
-      'firebase-project': string, project: string, id: string, file: string,
+      'firebase-project': string, project: string, id: string, file: string, replace: string,
       publish: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, last: { type: 'boolean' } } }));
   } catch { stop(`參數看不懂。${USAGE}`); }
-  const saveOnly = ['id', 'file', 'publish', 'dry-run'];
+  const saveOnly = ['id', 'file', 'replace', 'publish', 'dry-run'];
   if (values.last && saveOnly.some(k => values[k] !== undefined)) stop(`--last 只能配 --firebase-project 和 --project。${USAGE}`);
   const needed = values.last ? ['firebase-project', 'project'] : [...Object.keys(NAMES), 'file'];
   for (const key of needed) if (!values[key]) stop(`少了 --${key}。${USAGE}`);
   for (const [key, ok] of Object.entries(NAMES)) if (needed.includes(key) && !ok.test(values[key])) stop(`--${key} 有不能用的字元（例如 /、空白）或太長。`);
+  if (values.replace === '-' || values.replace === '') stop('--replace 要給檔案，不能從 stdin 讀。');
   return values;
 }
 
@@ -130,8 +132,8 @@ function checkExample({ title, items }) {
   if (at >= 0) stop(`第 ${at + 1} 件還是檢視頁的範例原文，換成這次真的改了什麼。`);
 }
 
-/** 檔案內容 → 要存的公告。格式和長度上限跟檢視頁用同一份。 */
-export function toDraft(raw) {
+/** 檔案內容 → 公告的格式，跟存進資料庫的一樣。 */
+function parseRelease(raw) {
   let input;
   try { input = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch { stop('內容不是合法的 JSON。'); }
   checkShape(input);
@@ -139,6 +141,12 @@ export function toDraft(raw) {
   if (error) stop(error);
   // 只寫「修好：」這種的，整理完會變空的被丟掉；不能默默少一件
   if (data.items.length !== input.items.length) stop('有一件只寫了種類、沒有內容。');
+  return data;
+}
+
+/** 檔案內容 → 要存的公告。格式和長度上限跟檢視頁用同一份。 */
+export function toDraft(raw) {
+  const data = parseRelease(raw);
   const missing = missingToPublish(data);
   if (missing) stop(missing);
   checkSensitive(data);
@@ -193,20 +201,21 @@ function explain({ status, code }) {
   return `Firestore 回了看不懂的結果（HTTP ${status}，代碼 ${code}）。`;
 }
 
-/** 有 → true，確定沒有 → false；其他情況（權限、網路、怪回應）一律停下，不能當成沒有。 */
-async function exists(db, path) {
+/** 有 → 那份文件，確定沒有 → null；其他情況（權限、網路、怪回應）一律停下，不能當成沒有。 */
+async function find(db, path) {
   const res = await db.call(`${db.root}/${path}`);
-  if (res.ok && !Array.isArray(res.json)) return true;
-  if (res.status === 404 && res.code === 'NOT_FOUND') return false;
+  if (res.ok && !Array.isArray(res.json)) return res.json;
+  if (res.status === 404 && res.code === 'NOT_FOUND') return null;
   return stop(`查詢失敗：${explain(res)}`);
 }
 
 const DRAFT_EXISTS = '同一個代號的草稿已經存在，可能有人改過，不覆蓋。到檢視頁看那一份。';
+const DRAFT_EDITED = '草稿跟 --replace 的檔案不一樣，可能有人改過，不覆蓋。到檢視頁看那一份。';
 
 /** 回產品的路徑。先確認產品在，打錯代號才不會變成「沒有公告」。 */
 async function productHome(db, product) {
   const home = `feedback/${product}`;
-  if (!await exists(db, home)) stop('找不到這個產品。確認 --project 和 --firebase-project，或先到檢視頁建立產品。');
+  if (!await find(db, home)) stop('找不到這個產品。確認 --project 和 --firebase-project，或先到檢視頁建立產品。');
   return home;
 }
 
@@ -226,11 +235,21 @@ async function lastRelease(db, product) {
     publishedAt: publishedAt.timestampValue };
 }
 
-async function checkTarget(db, product, id) {
+/**
+ * 確認這個代號可以寫，回傳草稿要符合的條件：本來沒有，或（--replace）還是剛剛看到的那一版。
+ * previous 是上次存的內容；線上的草稿差一個字就當成有人改過。
+ */
+async function checkTarget(db, product, id, previous) {
   const home = await productHome(db, product);
   const enc = encodeURIComponent(id);
-  if (await exists(db, `${home}/releases/${enc}`)) stop('這個代號的公告已經發布過了，要改字請到檢視頁改。');
-  if (await exists(db, `${home}/release-drafts/${enc}`)) stop(DRAFT_EXISTS);
+  if (await find(db, `${home}/releases/${enc}`)) stop('這個代號的公告已經發布過了，要改字請到檢視頁改。');
+  const draft = await find(db, `${home}/release-drafts/${enc}`);
+  if (!previous) return draft ? stop(DRAFT_EXISTS) : { exists: false };
+  if (!draft) stop('這個代號沒有草稿可以換。拿掉 --replace 再跑。');
+  const { updatedAt: _time, ...fields } = draft.fields || {};
+  if (!isDeepStrictEqual(fields, releaseFields(previous))) stop(DRAFT_EDITED);
+  if (typeof draft.updateTime !== 'string') stop('草稿的資料不完整，到檢視頁看一下。');
+  return { updateTime: draft.updateTime };
 }
 
 const str = (stringValue) => ({ stringValue });
@@ -239,37 +258,43 @@ const itemValue = ({ kind, text }) => ({ mapValue: { fields: { kind: str(kind), 
 const releaseFields = ({ v, title, version, items }) => ({ v: { integerValue: String(v) }, title: str(title),
   version: str(version), items: { arrayValue: { values: items.map(itemValue) } } });
 
-/** 只新增：同一個路徑已經有東西就整批失敗。stamps 是由伺服器填時間的欄位。 */
-const newDoc = (name, data, stamps) => ({
+/** 預設只新增：同一個路徑已經有東西就整批失敗。stamps 是由伺服器填時間的欄位。 */
+const writeDoc = (name, data, stamps, currentDocument = { exists: false }) => ({
   update: { name, fields: releaseFields(data) },
   updateTransforms: stamps.map(fieldPath => ({ fieldPath, setToServerValue: 'REQUEST_TIME' })),
-  currentDocument: { exists: false },
+  currentDocument,
 });
+
+// 條件不符時 Firestore 回的代碼：已經有了、換過版本、被刪了。後兩種只有要求「還是那一版」時才是這個意思
+const conflicts = (writes) => (writes.some(w => w.currentDocument.updateTime)
+  ? ['ALREADY_EXISTS', 'FAILED_PRECONDITION', 'NOT_FOUND'] : ['ALREADY_EXISTS']);
 
 /** 整批一起成功或一起失敗。看不出有寫到就停，不能說做完了。 */
 async function commit(db, writes, { taken, unsure }) {
   const res = await db.call(`${db.root}:commit`, { writes });
   if (res.ok && res.json.writeResults?.length === writes.length) return;
-  if (res.code === 'ALREADY_EXISTS') stop(taken);
+  if (conflicts(writes).includes(res.code)) stop(taken);
   stop(`${unsure}：${explain(res)}到檢視頁看一下再決定要不要重跑。`);
 }
 
-const createDraft = (db, product, id, data) => commit(db,
-  [newDoc(`${db.root}/feedback/${product}/release-drafts/${id}`, data, ['updatedAt'])],
-  { taken: DRAFT_EXISTS, unsure: '草稿沒有確認存成功' });
+const MOVED = '剛剛這份草稿或公告有人動過，沒有寫入、也沒有覆蓋。到檢視頁看那一份。';
+
+const saveDraft = (db, product, id, data, current) => commit(db,
+  [writeDoc(`${db.root}/feedback/${product}/release-drafts/${id}`, data, ['updatedAt'], current)],
+  { taken: current.updateTime ? MOVED : DRAFT_EXISTS, unsure: '草稿沒有確認存成功' });
 
 const PUBLISH_TAKEN = '同一個代號的公告或草稿剛剛已經有了，沒有發布、也沒有覆蓋。到檢視頁看那一份。';
 
 /**
  * 跟檢視頁按「發布」的結果一樣（src/adapters/firebase.js 的 publishRelease）：releases 多一則、同代號沒有草稿。
- * 刪草稿也要求「本來就沒有」：查完之後才有人存了同代號的草稿，整批失敗，不能把人家的字刪掉。
+ * 刪草稿也帶條件（本來就沒有，或還是剛剛看到的那一版）：查完之後才有人動過草稿，整批失敗，不能把人家的字刪掉。
  */
-function publishNew(db, product, id, data) {
+function publishNew(db, product, id, data, current) {
   const home = `${db.root}/feedback/${product}`;
   return commit(db, [
-    newDoc(`${home}/releases/${id}`, data, ['publishedAt', 'updatedAt']),
-    { delete: `${home}/release-drafts/${id}`, currentDocument: { exists: false } },
-  ], { taken: PUBLISH_TAKEN, unsure: '沒有確認發布成功' });
+    writeDoc(`${home}/releases/${id}`, data, ['publishedAt', 'updatedAt']),
+    { delete: `${home}/release-drafts/${id}`, currentDocument: current },
+  ], { taken: current.updateTime ? MOVED : PUBLISH_TAKEN, unsure: '沒有確認發布成功' });
 }
 
 // ─── 指令 ───
@@ -279,32 +304,41 @@ function readInput(file, readStdin) {
   catch { return stop('讀不到 --file 指的內容。'); }
 }
 
+/** 上次存的內容。只拿來比對，所以不做敏感內容檢查。 */
+function readPrevious(file) {
+  let raw;
+  try { raw = readFileSync(file, 'utf8'); } catch { stop('讀不到 --replace 指的檔案。'); }
+  try { return parseRelease(raw); } catch (error) {
+    throw error instanceof Stop ? new Stop(`--replace 的檔案有問題：${error.message}`) : error;
+  }
+}
+
 async function showLast(db, product, log) {
   const last = await lastRelease(db, product);
   log(last ? JSON.stringify(last, null, 2) : '這個產品還沒有發布過公告。');
 }
 
-async function save(db, args, data, log) {
-  await checkTarget(db, args.project, args.id);
+async function save(db, args, { data, previous }, log) {
+  const current = await checkTarget(db, args.project, args.id, previous);
   if (args['dry-run']) {
     log(JSON.stringify(data, null, 2));
-    return log(`試跑通過，什麼都沒寫。拿掉 --dry-run 就會${args.publish ? '直接發布，使用者馬上看得到' : '存成草稿'}。`);
+    return log(`試跑通過，什麼都沒寫。拿掉 --dry-run 就會${args.publish ? '直接發布，使用者馬上看得到' : previous ? '換掉原本的草稿' : '存成草稿'}。`);
   }
   if (args.publish) {
-    await publishNew(db, args.project, args.id, data);
+    await publishNew(db, args.project, args.id, data, current);
     return log('發布了，使用者看得到了。要改字或收回，到檢視頁「公告」。');
   }
-  await createDraft(db, args.project, args.id, data);
-  log('草稿存好了，使用者還看不到。請產品管理員到檢視頁「公告」看過再按發布。');
+  await saveDraft(db, args.project, args.id, data, current);
+  log(`草稿${previous ? '換' : '存'}好了，使用者還看不到。請產品管理員到檢視頁「公告」看過再按發布。`);
 }
 
 async function run(argv, { env, fetch, getToken, readStdin, log }) {
   const args = readArgs(argv);
-  const data = args.last ? null : toDraft(readInput(args.file, readStdin));
+  const input = args.last ? null : { data: toDraft(readInput(args.file, readStdin)), previous: args.replace && readPrevious(args.replace) };
   if (env.FIRESTORE_EMULATOR_HOST) log('注意：設了 FIRESTORE_EMULATOR_HOST，這次對的是模擬器。');
   const db = firestore({ gcp: args['firebase-project'], env, fetch, getToken });
   if (args.last) return showLast(db, args.project, log);
-  return save(db, args, data, log);
+  return save(db, args, input, log);
 }
 
 /** 回傳結束代碼。deps 讓測試換掉網路、gcloud 和輸出。 */

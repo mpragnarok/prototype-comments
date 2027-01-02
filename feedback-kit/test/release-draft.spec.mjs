@@ -1,9 +1,11 @@
-// 讓 AI 寫公告的指令：預設只寫草稿、--publish 才發布、不覆蓋、不該給使用者看的擋下、token 不外露。不連外。
+// 讓 AI 寫公告的指令：預設只寫草稿、--publish 才發布、不覆蓋別人的字、不該給使用者看的擋下、token 不外露。不連外。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { main, toDraft, readArgs } from '../tools/release-draft.mjs';
 import { firebaseAdapter } from '../src/adapters/firebase.js';
@@ -503,4 +505,117 @@ test('直接執行指令：從 stdin 讀、存成功回 0，再跑一次因為�
   const second = await spawnTool(ARGS, host, JSON.stringify(GOOD));
   assert.equal(second.code, 1);
   assert.match(second.output, /可能有人改過/);
+});
+
+// ─── --replace：只換自己上次存的那份草稿 ───
+
+const SAVED_AT = '2027-01-02T02:34:56.123456Z';
+const NEW_TEXT = { title: '報表可以列印了', items: [{ kind: 'new', text: '醫師可以列印報表' }] };
+const replacing = (t, old = GOOD) => {
+  const dir = mkdtempSync(join(tmpdir(), 'release-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const file = join(dir, 'old.json');
+  writeFileSync(file, typeof old === 'string' ? old : JSON.stringify(old));
+  return [...ARGS, '--replace', file];
+};
+/** 線上草稿的樣子。用指令真的送出的欄位，不另外手寫一份。 */
+async function savedDraft(data = GOOD) {
+  const { store } = await cli({ input: data });
+  const { fields } = JSON.parse(store.writes()[0].body).writes[0].update;
+  return { name: `${DOCS}/${DRAFT_PATH}`, updateTime: SAVED_AT, fields: { ...fields, updatedAt: { timestampValue: SAVED_AT } } };
+}
+const withDraft = (draft, onPost) => fakeStore({ override: (path, init) => {
+  if (init.method === 'POST') return onPost?.() ?? null;
+  return path === `${DOCS}/${DRAFT_PATH}` ? reply(200, draft) : null;
+} });
+
+test('--replace：草稿跟上次存的一樣就換掉，而且只在這段時間沒人動過才寫得進去', async (t) => {
+  const { code, store, output } = await cli({ input: NEW_TEXT, args: replacing(t), store: withDraft(await savedDraft()) });
+  assert.equal(code, 0, output);
+  const { writes } = JSON.parse(store.writes()[0].body);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].update.name, `${DOCS}/${DRAFT_PATH}`);
+  assert.deepEqual(writes[0].currentDocument, { updateTime: SAVED_AT });
+  assert.deepEqual(decodeFields(writes[0].update.fields), { v: 1, version: '', ...NEW_TEXT });
+  assert.match(output, /草稿換好了.*使用者還看不到/);
+});
+
+test('--replace --publish：發布新的字、拿掉舊草稿，一批寫完', async (t) => {
+  const args = [...replacing(t), '--publish'];
+  const { code, store, output } = await cli({ input: NEW_TEXT, args, store: withDraft(await savedDraft()) });
+  assert.equal(code, 0, output);
+  assert.match(output, /發布了/);
+  assert.equal(store.writes().length, 1);
+  const { writes } = JSON.parse(store.writes()[0].body);
+  assert.deepEqual(applied(writes), await viewerPublish({ v: 1, version: '', ...NEW_TEXT }));
+  assert.deepEqual(writes.map(w => w.currentDocument), [{ exists: false }, { updateTime: SAVED_AT }]);
+});
+
+test('--replace：草稿被人改過任何一處，停下不寫、不回印草稿內容', async (t) => {
+  const edits = [
+    { ...GOOD, title: '報表能列印了' }, { ...GOOD, version: '1.2.0' }, { ...GOOD, items: [GOOD.items[0]] },
+    { ...GOOD, items: [...GOOD.items].reverse() }, { ...GOOD, items: [{ ...GOOD.items[0], kind: 'better' }, GOOD.items[1]] },
+    { ...GOOD, items: [GOOD.items[0], { kind: 'fixed', text: '人改過的字' }] },
+  ];
+  for (const edited of edits) {
+    for (const extra of [[], ['--publish'], ['--dry-run']]) {
+      const draft = await savedDraft(edited);
+      const { store, output } = await stopped({ input: NEW_TEXT, args: [...replacing(t), ...extra], store: withDraft(draft) }, /有人改過/);
+      assert.equal(store.writes().length, 0);
+      assert.doesNotMatch(output, /人改過的字/);
+    }
+  }
+});
+
+test('--replace：草稿讀起來怪怪的，當成有人改過或查詢失敗，都不寫', async (t) => {
+  const draft = await savedDraft();
+  const odd = [
+    [{ ...draft, fields: { ...draft.fields, note: { stringValue: 'x' } } }, /有人改過/],
+    [{ ...draft, fields: { ...draft.fields, items: { arrayValue: {} } } }, /有人改過/],
+    [{ name: draft.name, updateTime: SAVED_AT }, /有人改過/],
+    [{ ...draft, updateTime: undefined }, /資料不完整/],
+  ];
+  for (const [doc, message] of odd) {
+    const { store } = await stopped({ input: NEW_TEXT, args: replacing(t), store: withDraft(doc) }, message);
+    assert.equal(store.writes().length, 0);
+  }
+});
+
+test('--replace：查完到寫入之間有人改了、刪了或先發布了，不能說做好了', async (t) => {
+  const draft = await savedDraft();
+  for (const [status, code] of [[400, 'FAILED_PRECONDITION'], [404, 'NOT_FOUND'], [409, 'ALREADY_EXISTS']]) {
+    for (const extra of [[], ['--publish']]) {
+      const store = withDraft(draft, () => reply(status, { error: { status: code } }));
+      const { output } = await stopped({ input: NEW_TEXT, args: [...replacing(t), ...extra], store }, /剛剛.*有人動過/);
+      assert.doesNotMatch(output, /換好了|發布了，/);
+    }
+  }
+});
+
+test('--replace：沒有草稿、已經發布過，都停下；已發布的永遠不能用指令改', async (t) => {
+  const cases = [[[HOME], /沒有草稿可以換/], [[HOME, `${DOCS}/${RELEASE_PATH}`], /已經發布過/]];
+  for (const [docs, message] of cases) {
+    const { store } = await stopped({ input: NEW_TEXT, args: [...replacing(t), '--publish'], store: fakeStore({ docs }) }, message);
+    assert.equal(store.writes().length, 0);
+  }
+});
+
+test('--replace：試跑不寫；新的字照樣檢查；舊檔讀不到或格式不對就停', async (t) => {
+  const draft = await savedDraft();
+  const dry = await cli({ input: NEW_TEXT, args: [...replacing(t), '--dry-run'], store: withDraft(draft) });
+  assert.equal(dry.code, 0, dry.output);
+  assert.equal(dry.store.writes().length, 0);
+  assert.match(dry.output, /什麼都沒寫.*換掉原本的草稿/);
+  const secret = { title: '修好了', items: [{ kind: 'fixed', text: '修好 PSG-1234' }] };
+  const bad = [
+    [{ input: secret, args: replacing(t) }, /第 1 件裡有卡號/],
+    [{ args: [...ARGS, '--replace', '/no/such/old.json'] }, /讀不到 --replace/],
+    [{ args: [...ARGS, '--replace', '-'] }, /--replace 要給檔案/],
+    [{ args: replacing(t, '{not json') }, /--replace 的檔案.*JSON/],
+    [{ args: ['--firebase-project', 'my-gcp', '--project', 'my-app', '--last', '--replace', 'x'] }, /--last 只能配/],
+  ];
+  for (const [options, message] of bad) {
+    const { store } = await stopped(options, message);
+    assert.equal(store.calls.length, 0);
+  }
 });
