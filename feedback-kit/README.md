@@ -213,7 +213,7 @@ npm run test:feedbackkit
 #  app.jsdom.mjs        檢視頁：設定 → 登入 → 建產品 → 加管理員
 #  setup-link.spec.mjs  帶到手機：設定和連結互轉、密鑰不放進連結
 #  releases.spec.mjs    公告：文字格式、長度檢查
-#  release-draft.spec.mjs  寫公告的指令：預設只寫草稿、--publish 才發布、不覆蓋、敏感內容擋下（假伺服器，不連外）
+#  release-draft.spec.mjs  寫公告的指令：預設只寫草稿、--publish 才發布、--replace 只換沒人改過的草稿、敏感內容擋下（假伺服器，不連外）
 npm run test:e2e:releases
 #  上版公告整條流程，真的瀏覽器
 npm run test:e2e:setuplink
